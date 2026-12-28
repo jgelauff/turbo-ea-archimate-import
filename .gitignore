@@ -1,0 +1,21 @@
+# Signing keys — never commit the private half
+signing.key
+*.key
+
+# Built bundles and wheels
+*.teax
+!dist/*.teax
+wheels/*.whl
+
+# Python build artefacts
+backend/build/
+backend/*.egg-info/
+__pycache__/
+*.pyc
+
+# Editors
+.vscode/
+.idea/
+
+# local signing material
+signing.pub
