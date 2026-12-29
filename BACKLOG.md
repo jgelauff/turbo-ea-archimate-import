@@ -11,7 +11,7 @@ version that fixed it).
 
 | id | date | remark | status |
 |---|---|---|---|
-| U-01 | 2026-12-29 | A `ValueStream` in an ArchiMate® model (from another tool: no `tea-*` properties) must map to the card type `BusinessContext` with subtype `valueStream`, but the preview makes it a *conflict*: "Meerdere subtypes voor ValueStream: BusinessContext/valueStream, BusinessContext/customerJourney". Related to B-09 (choosing between candidates). | open |
+| U-01 | 2026-12-29 | A `ValueStream` in an ArchiMate® model (from another tool: no `tea-*` properties) must map to the card type `BusinessContext` with subtype `valueStream`, but the preview makes it a *conflict*: "Meerdere subtypes voor ValueStream: BusinessContext/valueStream, BusinessContext/customerJourney". Related to B-09 (choosing between candidates). Rule 3 (exact subtype-key match) and rule 4 (suffix match, `TechnologyService` → ITComponent/`service`) confirmed. | open |
 
 ### U-01 — diagnosis
 
@@ -37,9 +37,13 @@ Platform/TechCategory stay a conflict on the card type):
    type (`service` → TechnologyService) → pick that one;
 5. otherwise → conflict with the candidates, as now.
 
-Rule 4 would also settle `TechnologyService` (ITComponent/`saas`, `paas`,
-`service` → `service`); to confirm whether that is wanted, or whether
-`TechnologyService` should stay a conflict.
+Rule 4 applies as well (confirmed 2026-12-29): `TechnologyService` maps to
+`ITComponent` with subtype `service` (the suffix match on `service`), not a
+conflict.
+
+Expected result for the ValueStream test file: `ValueStream` → `BusinessContext`
+/ `valueStream` (create), and the `Capability` → `ValueStream` Realization
+becomes a relationship row instead of a conflict.
 
 ## Findings from the maintainer
 
