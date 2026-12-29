@@ -3,6 +3,23 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.2.2] - 2026-12-29
+
+### Changed
+
+- **PNG logo.** The extension logo is now `logo.png` (a raster conversion of the
+  earlier `logo.svg`); the manifest's `logo` points at it. SVG files are not
+  accepted in the Turbo EA community extension repository, so the SVG is
+  replaced.
+- A failed import answers with a fixed message ("Import mislukt; zie de log van de
+  backend") instead of the exception text; the exception is logged in the backend
+  log. In the per-row errors the bridge's own message (a 409 "already exists at this
+  level", a permission message) is still shown, but any other exception text is
+  logged and replaced by a fixed message. The text could carry internals (SQL, paths)
+  to the caller (CodeQL `py/stack-trace-exposure`).
+- The bundle in `dist/` is re-packed from the committed source, so the
+  community-repository submission (0.2.2) and this release carry the same file.
+
 ## [0.2.1] - 2026-12-29
 
 ### Fixed

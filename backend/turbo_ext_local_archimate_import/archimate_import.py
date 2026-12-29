@@ -25,6 +25,7 @@ Without those properties the metamodel mapping (``archimate_element``,
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
@@ -40,6 +41,9 @@ from app.services.extensions.sdk import (  # noqa: F401
     get_current_user,
     require_permission,
 )
+
+
+logger = logging.getLogger(__name__)
 
 KEY = "local-jgelauff--archimate-import"
 IMPORT_PERM = f"ext.{KEY}.import"
@@ -393,14 +397,19 @@ def _relation_dict(rel: Any) -> dict[str, Any]:
 
 
 def _error_text(exc: Exception) -> str:
-    """A short, readable message for a failed row write (409 prose, not the SQL)."""
+    """A short, readable message for a failed row write (409 prose, not the SQL).
+
+    Only a message the bridge raised on purpose (an HTTPException detail) is passed on.
+    Any other exception text can carry internals (SQL, paths, driver messages): it is
+    logged and the caller gets a fixed message (CodeQL py/stack-trace-exposure).
+    """
     detail = getattr(exc, "detail", None)
     if isinstance(detail, dict) and detail.get("message"):
         return str(detail["message"])
     if isinstance(detail, str) and detail:
         return detail
-    text = str(exc)
-    return text if len(text) <= 300 else text[:300] + "…"
+    logger.warning("ArchiMate import row write failed: %s", exc)
+    return "Schrijffout (zie de log van de backend)"
 
 
 def _same(old: Any, new: Any) -> bool:
@@ -1500,7 +1509,10 @@ async def import_apply(
             await run()
     except Exception as exc:  # noqa: BLE001
         await close_batch(exc)
-        raise HTTPException(status_code=500, detail=f"Import mislukt: {exc}") from exc
+        # The exception text can carry internals (SQL, paths); it goes to the log, not
+        # to the caller (CodeQL py/stack-trace-exposure).
+        logger.exception("ArchiMate import failed")
+        raise HTTPException(status_code=500, detail="Import mislukt; zie de log van de backend") from None
     await close_batch()
 
     report["batch_label"] = label
