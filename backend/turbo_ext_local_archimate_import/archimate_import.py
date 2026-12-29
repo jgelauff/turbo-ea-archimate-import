@@ -1247,6 +1247,44 @@ async def import_apply(
     # cards created in pass 1: a child's tea-parent still names the OLD id
     file_card_to_new: dict[str, str] = {}
 
+    # One import is more than one audited batch: Turbo EA caps the writes in
+    # one batch (EXTENSION_MAX_WRITES_PER_BATCH, 500 by default) and every
+    # card, parent link, tag, stakeholder and relation counts as a write.
+    # When a write hits that cap the bridge has not executed it yet, so the
+    # batch is closed, a new one is opened under the next part number and the
+    # same write is tried again. The limit is the operator's, not ours.
+    batch_state: dict[str, Any] = {"cm": None, "labels": []}
+    base_label = f"ArchiMate® import {preview['model_name'] or ''}".strip()
+
+    async def open_batch() -> None:
+        part = len(batch_state["labels"]) + 1
+        lbl = base_label if part == 1 else f"{base_label} ({part})"
+        cm = ctx.data.batch(lbl)
+        await cm.__aenter__()
+        batch_state["cm"] = cm
+        batch_state["labels"].append(lbl)
+
+    async def close_batch(exc: BaseException | None = None) -> None:
+        cm = batch_state["cm"]
+        batch_state["cm"] = None
+        if cm is None:
+            return
+        if exc is None:
+            await cm.__aexit__(None, None, None)
+        else:
+            await cm.__aexit__(type(exc), exc, exc.__traceback__)
+
+    async def write(step: Any) -> Any:
+        """Run one bridge write; on the per-batch cap, continue in a new batch."""
+        while True:
+            try:
+                return await step()
+            except Exception as exc:  # noqa: BLE001
+                if "per-batch write cap" not in str(exc):
+                    raise
+                await close_batch()
+                await open_batch()
+
     async def run() -> None:
         # pass 1: the elements themselves (name, description, subtype, fields, lifecycle)
         for row in preview["elements"]:
@@ -1261,7 +1299,7 @@ async def import_apply(
             desired = row.get("desired") or {}
             try:
                 if row["action"] == "create":
-                    card = await ctx.data.create_card(
+                    card = await write(lambda: ctx.data.create_card(
                         type=row["card_type"],
                         name=desired.get("name") or row["name"] or "(naamloos)",
                         subtype=desired.get("subtype"),
@@ -1269,7 +1307,7 @@ async def import_apply(
                         lifecycle=desired.get("lifecycle") or None,
                         attributes=desired.get("attributes") or None,
                         alias=desired.get("alias") or None,
-                    )
+                    ))
                     created_ids[row["identifier"]] = str(card.id)
                     if row.get("card_id"):
                         # the file's old id for this element now points at the new card
@@ -1296,7 +1334,7 @@ async def import_apply(
                     if lifecycle:
                         patch["lifecycle"] = lifecycle
                     if patch:
-                        await ctx.data.update_card(row["card_id"], patch)
+                        await write(lambda: ctx.data.update_card(row["card_id"], patch))
                     report["updated"] += 1
             except Exception as exc:  # noqa: BLE001 - report per row, keep going
                 report["errors"].append(
@@ -1314,26 +1352,26 @@ async def import_apply(
                 change_status = row["action"] == "create" or "status" in row.get("changes", {})
                 if change_status and status in ("ACTIVE", "ARCHIVED"):
                     if status == "ARCHIVED":
-                        await ctx.data.archive_card(card_id)
+                        await write(lambda: ctx.data.archive_card(card_id))
                     elif row["action"] == "create":
                         # a new card is ACTIVE already
                         pass
                     else:
-                        await ctx.data.restore_card(card_id)
+                        await write(lambda: ctx.data.restore_card(card_id))
                 if row.get("tags_known") and row.get("tags_to_set") is not None:
                     tag_ids = row.get("tags_to_set") or []
                     if row["action"] == "create" or "tags" in row.get("changes", {}):
-                        await ctx.data.set_card_tags(card_id, tag_ids)
+                        await write(lambda: ctx.data.set_card_tags(card_id, tag_ids))
                 if row.get("stakeholders_known") and row.get("stakeholders_to_add") is not None:
                     if row["action"] == "create" or "stakeholders" in row.get("changes", {}):
                         for assignment in row.get("stakeholders_to_add") or []:
-                            await ctx.data.assign_stakeholder(
-                                card_id, assignment["user_id"], assignment["role"]
-                            )
+                            await write(lambda a=assignment: ctx.data.assign_stakeholder(
+                                card_id, a["user_id"], a["role"]
+                            ))
                         for assignment in row.get("stakeholders_to_remove") or []:
-                            await ctx.data.remove_stakeholder(
-                                card_id, assignment["user_id"], assignment["role"]
-                            )
+                            await write(lambda a=assignment: ctx.data.remove_stakeholder(
+                                card_id, a["user_id"], a["role"]
+                            ))
             except Exception as exc:  # noqa: BLE001
                 report["errors"].append(
                     {"identifier": row["identifier"], "name": row["name"], "error": _error_text(exc)}
@@ -1404,7 +1442,7 @@ async def import_apply(
                 continue
             if row["action"] == "create" or "parent_id" in row.get("changes", {}):
                 try:
-                    await ctx.data.update_card(card_id, {"parent_id": parent_card})
+                    await write(lambda: ctx.data.update_card(card_id, {"parent_id": parent_card}))
                     # children that were planned under this identifier can find it now
                     created_ids.setdefault(row["identifier"], card_id)
                 except Exception as exc:  # noqa: BLE001
@@ -1444,26 +1482,29 @@ async def import_apply(
                 }
                 if desired_rel.get("lifecycle"):
                     kwargs["lifecycle"] = desired_rel["lifecycle"]
-                await ctx.data.upsert_relation(**kwargs)
+                await write(lambda: ctx.data.upsert_relation(**kwargs))
                 report["updated" if row["action"] == "update" else "created"] += 1
             except Exception as exc:  # noqa: BLE001
                 report["errors"].append(
                     {"identifier": row["identifier"], "name": row["name"], "error": _error_text(exc)}
                 )
 
-    label = f"ArchiMate® import {preview['model_name'] or ''}".strip()
+    label = base_label
     try:
-        async with ctx.data.batch(label):
-            scope = ctx.on_behalf_of(user) if hasattr(ctx, "on_behalf_of") else None
-            if scope is not None:
-                with scope:
-                    await run()
-            else:
+        await open_batch()
+        scope = ctx.on_behalf_of(user) if hasattr(ctx, "on_behalf_of") else None
+        if scope is not None:
+            with scope:
                 await run()
+        else:
+            await run()
     except Exception as exc:  # noqa: BLE001
+        await close_batch(exc)
         raise HTTPException(status_code=500, detail=f"Import mislukt: {exc}") from exc
+    await close_batch()
 
     report["batch_label"] = label
+    report["batch_labels"] = list(batch_state["labels"])
     return report
 
 

@@ -598,6 +598,136 @@ def test_full_import_empty_repo():
     check("relaties aangemaakt", len(ctx.data.relations) > 40, str(len(ctx.data.relations)))
 
 
+def test_write_cap_splits_batches():
+    print("write-cap per audited batch: de import gaat door in een nieuwe batch")
+    CAP = 3
+
+    class BridgeData:
+        """Simuleert de bridge: elke schrijfactie telt, en na CAP schrijfacties
+        per batch weigert hij de volgende schrijfactie (zoals
+        count_write_in_active_batch in de Turbo EA-kern)."""
+
+        def __init__(self):
+            self.batch_open = False
+            self.writes = 0
+            self.batches = []
+            self.created, self.updated, self.relations = [], [], []
+            self.store = {}
+            self._n = 0
+            self._raise = None
+
+        def _charge(self):
+            if not self.batch_open:
+                return
+            if self.writes + 1 > CAP:
+                self._raise = RuntimeError(
+                    f"Batch 'x' exceeded the per-batch write cap ({CAP})"
+                )
+                raise self._raise
+            self.writes += 1
+
+        def batch(self, label):
+            data = self
+
+            class CM:
+                async def __aenter__(self):
+                    if data.batch_open:
+                        raise RuntimeError("Extension write batches cannot nest")
+                    data.batch_open = True
+                    data.writes = 0
+                    data.batches.append(label)
+                    return {"id": "b", "label": label}
+
+                async def __aexit__(self, *a):
+                    data.batch_open = False
+                    return False
+
+            return CM()
+
+        async def get_cards(self, ids):
+            return [self.store[i] for i in ids if i in self.store]
+
+        async def get_relations_for(self, ids):
+            return []
+
+        async def search_cards(self, **kw):
+            return types.SimpleNamespace(items=[])
+
+        async def get_tag_groups(self):
+            raise RuntimeError("no grant")
+
+        async def get_card_tags(self, cid):
+            raise RuntimeError("no grant")
+
+        async def get_stakeholders_for(self, ids):
+            raise RuntimeError("no grant")
+
+        async def create_card(self, **kw):
+            self._charge()
+            self._n += 1
+            nid = f"99999999-0000-0000-0000-{self._n:012d}"
+            self.store[nid] = {"id": nid, "type": kw["type"], "name": kw["name"],
+                               "subtype": kw.get("subtype"), "description": kw.get("description"),
+                               "parent_id": None, "alias": kw.get("alias"), "status": "ACTIVE",
+                               "lifecycle": kw.get("lifecycle") or {},
+                               "attributes": kw.get("attributes") or {}}
+            self.created.append((nid, kw))
+
+            class C:
+                pass
+
+            C.id = nid
+            return C()
+
+        async def update_card(self, card_id, patch):
+            self._charge()
+            self.updated.append((card_id, patch))
+            self.store.setdefault(card_id, {"id": card_id}).update(patch)
+            return {"id": card_id}
+
+        async def upsert_relation(self, **kw):
+            self._charge()
+            self.relations.append(kw)
+            return {"id": "r"}
+
+    class Ctx:
+        key = imp.KEY
+
+        def __init__(self):
+            self.data = BridgeData()
+            self.users = None
+
+        def on_behalf_of(self, user):
+            return None
+
+    class Body:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    ctx = Ctx()
+    imp._state["ctx"] = ctx
+    xml = (ROOT / "scratch-views/v070_props_hier.xml").read_text()
+    p = imp.build_preview(xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+                          existing_cards={}, existing_relations={})
+    out = asyncio.run(imp.import_apply(Body(
+        xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+        element_ids=[r["identifier"] for r in p["elements"]],
+        relationship_ids=[r["identifier"] for r in p["relationships"]])))
+    d = ctx.data
+    check("geen fouten ondanks cap", not out["errors"], str(out["errors"])[:400])
+    check("meer dan 1 batch gebruikt", len(d.batches) > 1, str(d.batches[:5]))
+    check("batch 2 heeft (2) in de naam", "(2)" in d.batches[1], str(d.batches[:3]))
+    check("alle kaarten aangemaakt", out["created"] > 100, str(out["created"]))
+    new_ids = {nid for nid, _ in d.created}
+    parents = [patch["parent_id"] for _, patch in d.updated if "parent_id" in patch]
+    check("alle ouders bestaan", all(x in new_ids for x in parents), f"{len(parents)} ouders")
+    check("relaties aangemaakt", len(d.relations) > 40, str(len(d.relations)))
+    check("batch_labels in rapport", len(out.get("batch_labels", [])) == len(d.batches),
+          str(out.get("batch_labels", []))[:120])
+    check("geen batch-open meer", not d.batch_open)
+
+
+
 def main() -> int:
     test_parsing()
     test_mapping_choice()
@@ -610,6 +740,7 @@ def main() -> int:
     test_apply_creates_and_updates()
     test_apply_archive()
     test_full_import_empty_repo()
+    test_write_cap_splits_batches()
     print()
     if FAILED:
         print(f"{len(FAILED)} test(s) FAILED: {FAILED}")

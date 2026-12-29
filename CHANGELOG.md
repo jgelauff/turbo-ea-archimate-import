@@ -3,6 +3,20 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.2.1] - 2026-12-29
+
+### Fixed
+
+- **Write cap per batch.** A large import failed with *Batch '…' exceeded the
+  per-batch write cap (500)*: the whole import ran in one `ctx.data.batch(...)`
+  and Turbo EA counts every card, parent link, tag, stakeholder and relation
+  write against `EXTENSION_MAX_WRITES_PER_BATCH` (500 by default). The import
+  now closes the batch when the cap is hit and continues in the next one
+  (`… (2)`, `… (3)`, …); the refused write is retried in the new batch, so no
+  write is lost and nothing is written twice. The report lists every batch
+  label (`batch_labels`), each rollbackable on its own in Admin → Audit log.
+  Tested with a simulated cap of 3 writes per batch.
+
 ## [0.2.0] - 2026-12-29
 
 All remarks from `BACKLOG.md` (B-01 – B-15, U-01) in one release.

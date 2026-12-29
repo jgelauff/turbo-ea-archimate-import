@@ -100,9 +100,7 @@ function ElementsTable({ rows, selected, onToggle, filter, t }) {
             h(
               mui.TableCell,
               { sx: { fontSize: 12, color: r.warning ? "warning.main" : r.note ? "error.main" : "inherit" } },
-              [r.note, r.warning, r.tags_unknown && r.tags_unknown.length ? "" : ""]
-                .filter(Boolean)
-                .join(" · ")
+              [r.note, r.warning].filter(Boolean).join(" · ")
             )
           )
         )
@@ -529,7 +527,12 @@ function ArchimateImportPage() {
           h(
             mui.Typography,
             { variant: "body2" },
-            t("report.batch") + ": " + report.batch_label + " — " + t("report.rollback")
+            t("report.batch") + ": " +
+              ((report.batch_labels && report.batch_labels.length
+                ? report.batch_labels
+                : [report.batch_label]
+              ).join(" · ")) +
+              " — " + t("report.rollback")
           ),
         report.errors && report.errors.length > 0 &&
           h(

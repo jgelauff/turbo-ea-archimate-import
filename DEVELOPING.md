@@ -127,3 +127,14 @@ import into an empty repository (all parent links point at a new card id).
   candidates, the row carries them as `candidates`, and the `relation_choices`
   map (relationship identifier → relation type key) picks one — sent from the
   page on every preview/apply.
+
+## 0.2.1 design note — the per-batch write cap
+
+Turbo EA refuses the write that would exceed `EXTENSION_MAX_WRITES_PER_BATCH`
+(default 500) in one audited batch; each card, parent link, tag, stakeholder
+and relation write counts separately. `import_apply` therefore does not wrap
+the whole import in one `batch()`: every bridge write goes through
+`write(lambda: ...)`, which catches that refusal (the bridge raises before the
+write runs), closes the batch, opens the next one (`<label> (2)`, ` (3)` …) and
+retries the same call. The report carries `batch_label` (the first) and
+`batch_labels` (all of them).
