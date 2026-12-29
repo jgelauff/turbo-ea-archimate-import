@@ -3,6 +3,73 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.2.0] - 2026-12-29
+
+All remarks from `BACKLOG.md` (B-01 – B-15, U-01) in one release.
+
+### Added
+
+- **U-01 / B-09 — relation and card type choice.** An ArchiMate® element type
+  that maps to more than one subtype of ONE card type now resolves itself when
+  the subtype key matches the element type (`ValueStream` → `BusinessContext` /
+  `valueStream`), else when a single subtype is a suffix of the element type
+  (`TechnologyService` → `ITComponent` / `service`). Genuinely ambiguous card
+  types (`BusinessActor` → Organization / Provider, `Grouping` → Platform /
+  TechCategory) stay a conflict.
+- **B-09** — a relationship with several candidate relation types (e.g.
+  BusinessProcess → BusinessProcess `Triggering`: `relProcessSuccessor` or
+  `relProcessCalls`) now shows a dropdown in the preview instead of being a dead
+  conflict; the chosen type is used in preview and apply.
+- **B-03** — `tea-status` is imported: *archived* cards are archived and an
+  archived card that is active in the file is restored (`archive_card` /
+  `restore_card`).
+- **B-04** — `tea-tag` is imported (by name through the tag index;
+  `set_card_tags`); unknown tag names are a warning and are not set.
+- **B-05** — `tea-stakeholder` (`email=role`) is imported: users are resolved by
+  e-mail, roles are assigned and removed (`assign_stakeholder` /
+  `remove_stakeholder`); unknown addresses are a warning.
+- **B-06** — `tea-rel-lifecycle-<phase>` is imported: relation lifecycle dates
+  are compared and written through the relation's `lifecycle`.
+- **B-07** — `tea-parent-label` is imported.
+- **B-08** — checking a relationship in the preview also checks the element rows
+  it points at, so its endpoints are there when it is applied.
+- **B-13** — the page calls `GET /import/status` on mount and warns when the
+  backend side has not started.
+- **B-14** — the other community languages are added: 12 bundles
+  (en, nl, sv, de, fr, es, it, pt, zh, ru, da, ar).
+- A standalone test harness in `tests/run_tests.py` (stubbed SDK, the metamodel
+  dumps and the four saved exports): parsing, the mapping choice, the
+  ValueStream file, the round-trip of all four exports, absent-value meaning,
+  status/tags/stakeholders, the relation choice, sibling conflicts, apply
+  (create/update/tags/status), the archive path and a full import into an empty
+  repository.
+
+### Fixed
+
+- **B-01** — a plain export (without *Export card fields as properties*) has no
+  `tea-alias` / `tea-status`; the preview no longer proposes to clear them. Only
+  a properties export carries every value, so only there does an absent one mean
+  "empty in Turbo EA".
+- **B-02** — a file without `<documentation>` no longer clears the description
+  in a plain export or another tool's file; an empty `<documentation>` and an
+  absent one in a properties export still do.
+- **B-11** — the filter chip is separate for the *Elements* and *Relationships*
+  tabs.
+- **B-12** — *Select all* only checks *new* and *changed* rows, and the
+  "Apply selected (n)" count matches what will actually be written.
+- **B-15** — relation attributes that the file does not carry are left alone on
+  update (only the file's keys are compared), the same as card attributes;
+  documented in the developer notes.
+
+### Notes
+
+- The manifest gains the grants `core.users.read` (e-mail → user for
+  stakeholders) and `core.stakeholders.write` (assign/remove a stakeholder
+  role). Without them, respectively, stakeholders are not compared and the
+  preview still works.
+- Tag and stakeholder comparison also needs the tags/stakeholders to exist in
+  the repository; unmatched names/addresses are warnings on the row.
+
 ## [0.1.3] - 2026-12-28
 
 ### Fixed

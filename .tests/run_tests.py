@@ -1,0 +1,622 @@
+#!/usr/bin/env python3
+"""Standalone test harness for the ArchiMate® Import extension.
+
+No Turbo EA instance is needed: fastapi, pydantic and the extension SDK are
+stubbed, the metamodel dumps and the saved export files are read from the
+workspace (``../metamodel/*.json``, ``../scratch-views/v070_*.xml``).
+
+Run:  python3 tests/run_tests.py
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+import types
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+EXT = HERE.parent
+ROOT = EXT.parent
+
+
+def stub(name, **attrs):
+    m = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(m, k, v)
+    sys.modules[name] = m
+    return m
+
+
+class _APIRouter:
+    def post(self, *a, **k):
+        return lambda fn: fn
+
+    def get(self, *a, **k):
+        return lambda fn: fn
+
+
+class _BaseModel:
+    pass
+
+
+class _HTTPException(Exception):
+    def __init__(self, status_code=500, detail=""):
+        self.status_code, self.detail = status_code, detail
+
+
+stub("fastapi", APIRouter=_APIRouter, Depends=lambda x: x, HTTPException=_HTTPException)
+stub("pydantic", BaseModel=_BaseModel)
+sdk = stub("app.services.extensions.sdk")
+for _n in ("ExtensionContext", "ExtensionJob", "ExtensionMigration"):
+    setattr(sdk, _n, object)
+sdk.get_current_user = lambda: None
+sdk.require_permission = lambda p: (lambda: None)
+stub("app")
+stub("app.services")
+stub("app.services.extensions")
+
+sys.path.insert(0, str(EXT / "backend"))
+from turbo_ext_local_archimate_import import archimate_import as imp  # noqa: E402
+
+
+CARD_TYPES = json.loads((ROOT / "metamodel/card-types.json").read_text())
+RELATION_TYPES = json.loads((ROOT / "metamodel/relation-types.json").read_text())
+TRUTH = json.loads((ROOT / "scratch-views/truth.json").read_text())
+CARDS = {c["id"]: imp._card_dict(c) for c in TRUTH["cards"]}
+RELS = {r["id"]: imp._relation_dict(r) for r in TRUTH["relations"]}
+
+FAILED: list[str] = []
+
+
+def check(label: str, condition: bool, detail: str = "") -> None:
+    if condition:
+        print(f"  ok   {label}")
+    else:
+        FAILED.append(label)
+        print(f"  FAIL {label} {detail}")
+
+
+def preview(xml: str, cards=None, rels=None, **kw):
+    return imp.build_preview(
+        xml=xml,
+        card_types=CARD_TYPES,
+        relation_types=RELATION_TYPES,
+        existing_cards=CARDS if cards is None else cards,
+        existing_relations=RELS if rels is None else rels,
+        **kw,
+    )
+
+
+# ---------------------------------------------------------------- fixtures
+
+SIMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m1">
+<name>Test</name>
+<elements>
+  <element identifier="id-00000000-0000-4000-8000-000000000001" xsi:type="ValueStream">
+    <name>Dienstverlening</name>
+  </element>
+  <element identifier="id-00000000-0000-4000-8000-000000000002" xsi:type="Capability">
+    <name>Cap A</name>
+  </element>
+  <element identifier="id-00000000-0000-4000-8000-000000000003" xsi:type="TechnologyService">
+    <name>Saas-dienst</name>
+  </element>
+</elements>
+<relationships>
+  <relationship identifier="rel-00000000-0000-4000-8000-000000000004"
+                source="id-00000000-0000-4000-8000-000000000002"
+                target="id-00000000-0000-4000-8000-000000000001"
+                xsi:type="Realization"><name>realiseert</name></relationship>
+</relationships>
+</model>"""
+
+
+def test_parsing():
+    print("parse en metamodel-mapping")
+    parsed = imp.parse_exchange(SIMPLE_XML)
+    check("elementen geparsed", len(parsed["elements"]) == 3)
+    check("documentation-vlag aanwezig", "has_documentation" in parsed["elements"][0])
+    rel = parsed["relationships"][0]
+    check("relatie heeft source/target", rel["source"].endswith("0001") is False)
+    # DTD refusal
+    try:
+        imp.parse_exchange('<!DOCTYPE x [<!ENTITY a "b">]><model/>')
+        check("DTD geweigerd", False)
+    except Exception:
+        check("DTD geweigerd", True)
+
+
+def test_mapping_choice():
+    print("kaarttype-keuze (U-01)")
+    by_key = {c["key"]: c for c in CARD_TYPES}
+    index = imp._card_type_index(CARD_TYPES)
+    check("ValueStream -> BusinessContext/valueStream",
+          imp._choose_card_type("ValueStream", by_key, index)[:2] == ("BusinessContext", "valueStream"))
+    check("TechnologyService -> ITComponent/service",
+          imp._choose_card_type("TechnologyService", by_key, index)[:2] == ("ITComponent", "service"))
+    check("BusinessActor blijft conflict",
+          imp._choose_card_type("BusinessActor", by_key, index)[0] is None)
+    check("Grouping blijft conflict",
+          imp._choose_card_type("Grouping", by_key, index)[0] is None)
+    check("Capability -> BusinessCapability",
+          imp._choose_card_type("Capability", by_key, index)[:2] == ("BusinessCapability", None))
+
+
+def test_value_stream_file():
+    print("ValueStream-bestand (U-01)")
+    p = preview(SIMPLE_XML, cards={}, rels={})
+    by_name = {r["name"]: r for r in p["elements"]}
+    vs = by_name["Dienstverlening"]
+    check("ValueStream is geen conflict", vs["action"] == "create", vs.get("note"))
+    check("ValueStream kaarttype", (vs["card_type"], vs["subtype"]) == ("BusinessContext", "valueStream"))
+    ts = by_name["Saas-dienst"]
+    check("TechnologyService kaarttype", (ts["card_type"], ts["subtype"]) == ("ITComponent", "service"))
+    rel = p["relationships"][0]
+    check("relatie van Capability naar ValueStream bruikbaar", rel["action"] in ("create", "conflict"))
+    check("relatie niet conflict door eindpunt", "Eindpunt heeft geen kaarttype" not in rel["note"], rel["note"])
+
+
+def test_roundtrip_exports():
+    print("round-trip van de vier exportbestanden (ongewijzigd -> alles skip)")
+    for name in ("v070_plain.xml", "v070_props.xml", "v070_hier.xml", "v070_props_hier.xml"):
+        xml = (ROOT / "scratch-views" / name).read_text()
+        p = preview(xml)
+        s = p["summary"]
+        check(f"{name}: elementen alles skip", s["elements"]["skip"] == len(p["elements"]) and s["elements"]["update"] == 0,
+              str(s["elements"]))
+        check(f"{name}: relaties alles skip", s["relationships"]["update"] == 0, str(s["relationships"]))
+
+
+def test_absent_meaning():
+    print("afwezigheid in een gewone vs properties-export (B-01/B-02)")
+    card = {"id": "00000000-0000-4000-8000-0000000000a1", "type": "Application", "subtype": None,
+            "name": "App A", "description": "beschrijving", "parent_id": None, "alias": "APP-A",
+            "lifecycle": {}, "attributes": {}, "status": "ACTIVE"}
+    xml_plain = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000a1" xsi:type="ApplicationComponent">
+        <name>App A</name></element></elements></model>"""
+    # plain export, no documentation: description and alias must not be cleared
+    p = preview(xml_plain, cards={card["id"]: imp._card_dict(card)}, rels={})
+    check("gewone export: geen wijzigingen", p["elements"][0]["action"] == "skip",
+          str(p["elements"][0]["changes"]))
+    # properties export where the description and alias were removed: cleared
+    xml_props = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000a1" xsi:type="ApplicationComponent">
+        <name>App A</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+        <property propertyDefinitionRef="tea-status"><value>ACTIVE</value></property>
+        </properties></element></elements></model>"""
+    p = preview(xml_props, cards={card["id"]: imp._card_dict(card)}, rels={})
+    changes = p["elements"][0]["changes"]
+    check("properties-export: beschrijving gewist", "description" in changes, str(changes))
+    check("properties-export: alias gewist", "alias" in changes, str(changes))
+    # documentation present but empty -> cleared in a plain export too
+    xml_empty_doc = xml_plain.replace("<name>App A</name>", "<name>App A</name><documentation></documentation>")
+    p = preview(xml_empty_doc, cards={card["id"]: imp._card_dict(card)}, rels={})
+    check("lege <documentation> wist de beschrijving",
+          "description" in p["elements"][0]["changes"], str(p["elements"][0]["changes"]))
+
+
+def test_status_tags_stakeholders():
+    print("status, tags en stakeholders (B-03/B-04/B-05)")
+    card = {"id": "00000000-0000-4000-8000-0000000000b1", "type": "Application", "subtype": None,
+            "name": "App B", "description": None, "parent_id": None, "alias": None,
+            "lifecycle": {}, "attributes": {}, "status": "ACTIVE"}
+    tag_index = {"kern": "tag-1", "legacy": "tag-2"}
+    tag_by_id = {"tag-1": "Kern", "tag-2": "Legacy"}
+    users = {"alice@example.org": {"id": "u1", "email": "alice@example.org", "display_name": "Alice"}}
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000b1" xsi:type="ApplicationComponent">
+        <name>App B</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+        <property propertyDefinitionRef="tea-status"><value>ARCHIVED</value></property>
+        <property propertyDefinitionRef="tea-tag"><value>Kern</value></property>
+        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+        </properties></element></elements></model>"""
+    p = preview(xml, cards={card["id"]: imp._card_dict(card)}, rels={},
+                tag_index=tag_index, tag_by_id=tag_by_id, existing_tags={card["id"]: []},
+                users_by_email=users, users_by_id={"u1": users["alice@example.org"]},
+                existing_stakeholders={card["id"]: []})
+    changes = p["elements"][0]["changes"]
+    check("status archief is een wijziging", changes.get("status", {}).get("new") == "ARCHIVED", str(changes))
+    check("tag is een wijziging", changes.get("tags", {}).get("new") == "Kern", str(changes))
+    check("stakeholder is een wijziging", "stakeholders" in changes, str(changes))
+    check("tags_to_set heeft tag-1", p["elements"][0].get("tags_to_set") == ["tag-1"])
+    check("stakeholder toe te voegen", p["elements"][0].get("stakeholders_to_add") == [{"user_id": "u1", "role": "owner"}])
+
+
+# BusinessProcess -> BusinessProcess Triggering heeft twee kandidaten in dit
+# metamodel: relProcessSuccessor en relProcessCalls
+TWO_CANDIDATE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m2">
+<name>Twee kandidaten</name>
+<elements>
+  <element identifier="id-00000000-0000-4000-8000-000000000101" xsi:type="BusinessProcess">
+    <name>Proces A</name></element>
+  <element identifier="id-00000000-0000-4000-8000-000000000102" xsi:type="BusinessProcess">
+    <name>Proces B</name></element>
+  <element identifier="id-00000000-0000-4000-8000-000000000103" xsi:type="BusinessProcess">
+    <name>Proces C</name></element>
+</elements>
+<relationships>
+  <relationship identifier="rel-00000000-0000-4000-8000-000000000104"
+                source="id-00000000-0000-4000-8000-000000000101"
+                target="id-00000000-0000-4000-8000-000000000102"
+                xsi:type="Triggering"><name>triggert</name></relationship>
+  <relationship identifier="rel-00000000-0000-4000-8000-000000000105"
+                source="id-00000000-0000-4000-8000-000000000101"
+                target="id-00000000-0000-4000-8000-000000000103"
+                xsi:type="Triggering"><name>triggert ook</name></relationship>
+</relationships>
+</model>"""
+
+
+def test_relation_choice():
+    print("relatietype-keuze bij meerdere kandidaten (B-09)")
+    p = preview(TWO_CANDIDATE_XML, cards={}, rels={})
+    r1, r2 = p["relationships"]
+    check("rij is conflict zonder keuze", r1["action"] == "conflict", r1["action"])
+    check("kandidaten in de rij", len(r1.get("candidates") or []) == 2,
+          str([c["key"] for c in r1.get("candidates") or []]))
+    check("kandidaten hebben een label", all(c.get("label") for c in r1["candidates"]))
+    pick = r1["candidates"][0]["key"]
+    p2 = preview(TWO_CANDIDATE_XML, cards={}, rels={}, relation_choices={r1["identifier"]: pick})
+    c1, c2 = p2["relationships"]
+    check("met keuze is het een create", c1["action"] == "create", str(c1["action"]) + " " + c1["note"])
+    check("gekozen relatietype", c1["relation_type"] == pick, str(c1["relation_type"]))
+    check("de andere rij blijft conflict", c2["action"] == "conflict", c2["action"])
+    check("rij zonder keuze blijft conflict", r2["candidates"] != [], str(r2.get("note")))
+    # apply neemt de keuze over: de relatie wordt met het gekozen type gelegd
+    out = imp.build_preview(xml=TWO_CANDIDATE_XML, card_types=CARD_TYPES,
+                            relation_types=RELATION_TYPES, existing_cards={}, existing_relations={},
+                            relation_choices={r1["identifier"]: pick})
+    row = next(r for r in out["relationships"] if r["identifier"] == r1["identifier"])
+    check("apply-preview: relatietype gekozen", row["relation_type"] == pick)
+
+
+def test_sibling_and_duplicate():
+    print("sibling-conflict en dubbel in het bestand (0.1.1)")
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000c1" xsi:type="ApplicationComponent">
+        <name>Same</name></element>
+      <element identifier="id-00000000-0000-4000-8000-0000000000c2" xsi:type="ApplicationComponent">
+        <name>Same</name></element>
+      </elements></model>"""
+    p = preview(xml, cards={}, rels={})
+    acts = [r["action"] for r in p["elements"]]
+    check("tweede gelijke kaart in het bestand is conflict", acts == ["create", "conflict"], str(acts))
+
+
+def test_apply_creates_and_updates():
+    print("apply: create, update, tags, status (nagebootste bridge)")
+
+    class Page:
+        def __init__(self, items):
+            self.items = items
+
+    class Data:
+        def __init__(self):
+            self.created, self.updated, self.relations = [], [], []
+            self.tags, self.archived, self.restored = {}, [], []
+            self._n = 0
+            self.store = {}
+
+        async def get_cards(self, ids):
+            return [self.store[i] for i in ids if i in self.store]
+
+        async def get_relations_for(self, ids):
+            return []
+
+        async def search_cards(self, **kw):
+            return Page([])
+
+        async def get_tag_groups(self):
+            return [{"id": "g", "name": "G", "tags": [{"id": "tag-1", "name": "Kern"}]}]
+
+        async def get_card_tags(self, cid):
+            return self.tags.get(cid, [])
+
+        async def get_stakeholders_for(self, ids):
+            return []
+
+        def batch(self, label):
+            class B:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *a):
+                    return False
+
+            return B()
+
+        async def create_card(self, **kw):
+            self._n += 1
+            nid = f"99999999-0000-0000-0000-{self._n:012d}"
+            self.store[nid] = {"id": nid, "type": kw["type"], "name": kw["name"],
+                               "subtype": kw.get("subtype"), "description": kw.get("description"),
+                               "parent_id": None, "alias": kw.get("alias"), "status": "ACTIVE",
+                               "lifecycle": kw.get("lifecycle") or {},
+                               "attributes": kw.get("attributes") or {}}
+            self.created.append((nid, kw))
+
+            class C:
+                pass
+
+            C.id = nid
+            return C()
+
+        async def update_card(self, card_id, patch):
+            self.updated.append((card_id, patch))
+            self.store.setdefault(card_id, {"id": card_id}).update(patch)
+            return {"id": card_id}
+
+        async def archive_card(self, card_id, **kw):
+            self.archived.append(card_id)
+
+        async def restore_card(self, card_id):
+            self.restored.append(card_id)
+
+        async def set_card_tags(self, card_id, ids, **kw):
+            self.tags[card_id] = list(ids)
+            return list(ids)
+
+        async def assign_stakeholder(self, card_id, user_id, role, **kw):
+            return {"card_id": card_id, "user_id": user_id, "role": role}
+
+        async def remove_stakeholder(self, card_id, user_id, role):
+            return True
+
+        async def upsert_relation(self, **kw):
+            self.relations.append(kw)
+            return {"id": "r"}
+
+    class Ctx:
+        key = imp.KEY
+
+        def __init__(self):
+            self.data = Data()
+            self.users = types.SimpleNamespace(
+                list=lambda **kw: asyncio.sleep(0)
+            )
+
+        def on_behalf_of(self, user):
+            return None
+
+    class Body:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    async def user_list(**kw):
+        return [types.SimpleNamespace(id="u1", email="alice@example.org", display_name="Alice")]
+
+    ctx = Ctx()
+    ctx.users = types.SimpleNamespace(list=user_list)
+    imp._state["ctx"] = ctx
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>apply-test</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000d1" xsi:type="ApplicationComponent">
+        <name>Nieuw</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+        <property propertyDefinitionRef="tea-status"><value>ACTIVE</value></property>
+        <property propertyDefinitionRef="tea-tag"><value>Kern</value></property>
+        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+        </properties></element></elements></model>"""
+    out = asyncio.run(imp.import_apply(Body(
+        xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+        element_ids=["id-00000000-0000-4000-8000-0000000000d1"], relationship_ids=[])))
+    check("create gelukt", out["created"] == 1, str(out))
+    nid = ctx.data.created[0][0]
+    check("tags gezet", ctx.data.tags.get(nid) == ["tag-1"], str(ctx.data.tags))
+    check("geen fouten", not out["errors"], str(out["errors"]))
+
+
+def test_apply_archive():
+    print("apply: archief en herstel (B-03)")
+    card = {"id": "00000000-0000-4000-8000-0000000000e1", "type": "Application", "subtype": None,
+            "name": "Arch", "description": None, "parent_id": None, "alias": None,
+            "lifecycle": {}, "attributes": {}, "status": "ACTIVE"}
+
+    class Data:
+        def __init__(self):
+            self.archived, self.restored, self.updated = [], [], []
+
+        async def get_cards(self, ids):
+            return [imp._card_dict(card)]
+
+        async def get_relations_for(self, ids):
+            return []
+
+        async def search_cards(self, **kw):
+            return types.SimpleNamespace(items=[])
+
+        async def get_tag_groups(self):
+            raise RuntimeError("no grant")
+
+        async def get_card_tags(self, cid):
+            raise RuntimeError("no grant")
+
+        async def get_stakeholders_for(self, ids):
+            raise RuntimeError("no grant")
+
+        def batch(self, label):
+            class B:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *a):
+                    return False
+
+            return B()
+
+        async def update_card(self, card_id, patch):
+            self.updated.append((card_id, patch))
+            return {"id": card_id}
+
+        async def archive_card(self, card_id, **kw):
+            self.archived.append(card_id)
+
+        async def restore_card(self, card_id):
+            self.restored.append(card_id)
+
+        async def upsert_relation(self, **kw):
+            return {"id": "r"}
+
+    class Ctx:
+        key = imp.KEY
+
+        def __init__(self):
+            self.data = Data()
+            self.users = None
+
+        def on_behalf_of(self, user):
+            return None
+
+    class Body:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    ctx = Ctx()
+    imp._state["ctx"] = ctx
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>arch-test</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000e1" xsi:type="ApplicationComponent">
+        <name>Arch</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+        <property propertyDefinitionRef="tea-status"><value>ARCHIVED</value></property>
+        </properties></element></elements></model>"""
+    out = asyncio.run(imp.import_apply(Body(
+        xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+        element_ids=["id-00000000-0000-4000-8000-0000000000e1"], relationship_ids=[])))
+    check("archief-aanroep", ctx.data.archived == [card["id"]], str(ctx.data.archived))
+    check("geen fouten bij ontbrekende grants", not out["errors"], str(out["errors"]))
+
+
+def test_full_import_empty_repo():
+    print("volledige import in een lege repository (0.1.2)")
+
+    class Data:
+        def __init__(self):
+            self.created, self.updated, self.relations = [], [], []
+            self.store = {}
+            self._n = 0
+
+        async def get_cards(self, ids):
+            return [self.store[i] for i in ids if i in self.store]
+
+        async def get_relations_for(self, ids):
+            return []
+
+        async def search_cards(self, **kw):
+            return types.SimpleNamespace(items=[])
+
+        async def get_tag_groups(self):
+            raise RuntimeError
+
+        async def get_card_tags(self, cid):
+            raise RuntimeError
+
+        async def get_stakeholders_for(self, ids):
+            raise RuntimeError
+
+        def batch(self, label):
+            class B:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *a):
+                    return False
+
+            return B()
+
+        async def create_card(self, **kw):
+            self._n += 1
+            nid = f"99999999-0000-0000-0000-{self._n:012d}"
+            self.store[nid] = {"id": nid, "type": kw["type"], "name": kw["name"], "subtype": kw.get("subtype"),
+                               "description": kw.get("description"), "parent_id": None, "alias": kw.get("alias"),
+                               "status": "ACTIVE", "lifecycle": kw.get("lifecycle") or {},
+                               "attributes": kw.get("attributes") or {}}
+            self.created.append((nid, kw))
+
+            class C:
+                pass
+
+            C.id = nid
+            return C()
+
+        async def update_card(self, card_id, patch):
+            self.updated.append((card_id, patch))
+            self.store.setdefault(card_id, {"id": card_id}).update(patch)
+            return {"id": card_id}
+
+        async def upsert_relation(self, **kw):
+            self.relations.append(kw)
+            return {"id": "r"}
+
+    class Ctx:
+        key = imp.KEY
+
+        def __init__(self):
+            self.data = Data()
+            self.users = None
+
+        def on_behalf_of(self, user):
+            return None
+
+    class Body:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    ctx = Ctx()
+    imp._state["ctx"] = ctx
+    xml = (ROOT / "scratch-views/v070_props_hier.xml").read_text()
+    p = imp.build_preview(xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+                          existing_cards={}, existing_relations={})
+    out = asyncio.run(imp.import_apply(Body(
+        xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+        element_ids=[r["identifier"] for r in p["elements"]],
+        relationship_ids=[r["identifier"] for r in p["relationships"]])))
+    check("geen fouten", not out["errors"], str(out["errors"])[:300])
+    check("kaarten aangemaakt", out["created"] > 100, str(out))
+    new_ids = {nid for nid, _ in ctx.data.created}
+    parents = [patch["parent_id"] for _, patch in ctx.data.updated if "parent_id" in patch]
+    check("alle ouders bestaan", all(x in new_ids for x in parents), f"{len(parents)} ouders")
+    check("relaties aangemaakt", len(ctx.data.relations) > 40, str(len(ctx.data.relations)))
+
+
+def main() -> int:
+    test_parsing()
+    test_mapping_choice()
+    test_value_stream_file()
+    test_roundtrip_exports()
+    test_absent_meaning()
+    test_status_tags_stakeholders()
+    test_relation_choice()
+    test_sibling_and_duplicate()
+    test_apply_creates_and_updates()
+    test_apply_archive()
+    test_full_import_empty_repo()
+    print()
+    if FAILED:
+        print(f"{len(FAILED)} test(s) FAILED: {FAILED}")
+        return 1
+    print("alle tests geslaagd")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

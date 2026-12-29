@@ -78,7 +78,35 @@ as properties* on), the import reads back:
 | `tea-lifecycle-<phase>` | the lifecycle dates |
 | `tea-parent`, `tea-alias` | parent and alias |
 | `tea-relation-type`, `tea-rel-attr-<key>` | the relation type and its own attributes |
+| `tea-rel-lifecycle-<phase>` | the relation's lifecycle dates |
+| `tea-status` | archived / active (archive or restore the card) |
+| `tea-tag` | the card's tags (by name; unknown names are a warning) |
+| `tea-stakeholder` (`email=role`) | stakeholder roles (by e-mail; unknown addresses are a warning) |
+| `tea-parent-label` | the label on the card's link to its parent |
 | `hier-` relationships (`Aggregation`/`Composition`) | the card's parent (`parent_id`) |
+
+### A missing value means what the file is
+
+Only a *properties export* (the export extension with *Export card fields as
+properties*) carries every value, so only there does an absent `tea-alias`,
+`tea-status`, `tea-tag` or `tea-parent` mean "empty in Turbo EA" — and only
+there does an absent `<documentation>` clear the description. A plain export or
+a file from another tool carries none of those, and absence there means "the
+file does not say": the existing value is left alone. An empty
+`<documentation>` element always clears the description.
+
+### Choosing where the mapping is not unique
+
+- An ArchiMate® element type that maps to more than one subtype of one card
+  type resolves itself when the subtype key matches the element type
+  (`ValueStream` → `BusinessContext` / `valueStream`) or when a single subtype
+  is a suffix of the element type (`TechnologyService` → `ITComponent` /
+  `service`). A type that maps to more than one *card type* (`BusinessActor` →
+  Organization or Provider, `Grouping` → Platform or TechCategory) is a
+  conflict; map it in the metamodel.
+- A relationship with several candidate relation types shows a dropdown in the
+  preview (*choose relation type*); the chosen type is used in preview and
+  apply.
 
 Without those properties (a file from Archi, BiZZdesign, …) the import uses the
 metamodel mapping: `archimate_element` (per card type and per subtype) for
@@ -91,9 +119,8 @@ elements and `archimate_relationship` + `archimate_inverse` for relationships.
   there (the existing card type's *ArchiMate element* field).
 - It never deletes: cards or relations that are not in the file are left alone.
 - It does not import views or diagrams (`<views>` in the file is ignored).
-- A relationship with several possible Turbo EA relation types (for example
-  `Serving` between an Application and a Business Process) is a conflict with
-  the candidates in the note; it is not guessed.
+- A relationship with several possible Turbo EA relation types is not guessed:
+  pick one in the preview (see above).
 
 ## Trademarks
 

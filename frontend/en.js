@@ -34,6 +34,8 @@ export default {
   "page.column.action": "Action",
   "page.column.note": "Note",
   "page.column.changes": "Changes",
+  "page.notStarted": "The extension's backend has not started yet. Restart the Turbo EA backend and reload this page.",
+  "page.chooseRelation": "choose relation type",
   "page.column.relation": "Relation type",
   "page.column.source": "Source",
   "page.column.target": "Target",

@@ -9,7 +9,8 @@ Technical notes for maintainers of the Turbo EA extension
 - `backend/turbo_ext_local_archimate_import/archimate_import.py` — FastAPI router,
   the exchange parser, the preview builder and the apply
 - `frontend/entry.js` — the page (React/MUI from `window.TurboEA.sdk`)
-- `frontend/i18n.js`, `frontend/en.js`, `frontend/nl.js` — translation bundles
+- `frontend/i18n.js`, `frontend/{en,nl,sv,de,fr,es,it,pt,zh,ru,da,ar}.js` — translation bundles
+- `.tests/run_tests.py` — the standalone test harness (not in the bundle)
 - `wheels/` — the built `py3-none-any` wheel lands here
 - `dist/` — the signed bundle (`.teax`)
 - `CHANGELOG.md`, `README.md`
@@ -90,8 +91,39 @@ a map from element identifier to new card id.
 
 ## Test harness
 
-`scratch-views/../local-archimate-import` tests live outside the bundle: a stub
-for `fastapi`/`pydantic`/the SDK, then `build_preview()` and `import_apply()`
-against the saved export files `scratch-views/v070_*.xml` and the saved cards and
-relations (`scratch-views/truth.json`). A plain re-import of an unchanged export
-is all *skip*; a renamed card is one *update*; a stripped id is one *create*.
+`.tests/run_tests.py` (the dot keeps it out of the bundle, like `.git`; run it
+with `python3 .tests/run_tests.py`). It stubs `fastapi`, `pydantic` and the
+extension SDK, then exercises `parse_exchange()`, `_choose_card_type()`,
+`build_preview()` and `import_apply()` against the metamodel dumps
+(`../metamodel/*.json`), the four saved exports (`../scratch-views/v070_*.xml`)
+and the saved cards and relations (`../scratch-views/truth.json`).
+
+Covered: the ValueStream / TechnologyService mapping choice, an unchanged
+re-import being all *skip* for every export variant, absent values in a plain
+versus a properties export, status / tags / stakeholders, the relation-type
+choice, sibling conflicts, apply (create, update, tags, archive) and a full
+import into an empty repository (all parent links point at a new card id).
+
+## 0.2.0 design notes
+
+- What a missing `tea-*` value means depends on the file: only a *properties
+  export* (`tea-card-type` on the element) carries every value, so only there
+  does an absent `tea-alias` / `tea-status` / `tea-tag` / `tea-parent` mean
+  "empty in Turbo EA". A plain export or another tool's file leaves the
+  existing value alone. `<documentation>`: absent leaves the description
+  unless it is a properties export; an empty element always clears it.
+- Status is written with `archive_card` / `restore_card` (the bridge has no
+  status field on `update_card`).
+- Tags are matched by name (`get_tag_groups` → lower-cased name → id) and
+  written with `set_card_tags` (replace). Stakeholders are matched by e-mail
+  (`ctx.users`, grant `core.users.read`) and written with `assign_stakeholder`
+  / `remove_stakeholder` (grant `core.stakeholders.write`). Both need the
+  tag/user to exist; an unknown one is a warning on the row, not an error.
+- Relation attributes and lifecycle: only the keys the file carries are
+  compared and written (`upsert_relation` merges; `lifecycle` replaces when
+  given). A relation attribute that exists in Turbo EA but not in the file is
+  left alone, same as card attributes (B-15).
+- A pair with several relation types: `_choose_relation_type` returns the
+  candidates, the row carries them as `candidates`, and the `relation_choices`
+  map (relationship identifier → relation type key) picks one — sent from the
+  page on every preview/apply.

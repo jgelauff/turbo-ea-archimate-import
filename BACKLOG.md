@@ -11,7 +11,7 @@ version that fixed it).
 
 | id | date | remark | status |
 |---|---|---|---|
-| U-01 | 2026-12-29 | A `ValueStream` in an ArchiMate® model (from another tool: no `tea-*` properties) must map to the card type `BusinessContext` with subtype `valueStream`, but the preview makes it a *conflict*: "Meerdere subtypes voor ValueStream: BusinessContext/valueStream, BusinessContext/customerJourney". Related to B-09 (choosing between candidates). Rule 3 (exact subtype-key match) and rule 4 (suffix match, `TechnologyService` → ITComponent/`service`) confirmed. | open |
+| U-01 | 2026-12-29 | A `ValueStream` in an ArchiMate® model (from another tool: no `tea-*` properties) must map to the card type `BusinessContext` with subtype `valueStream`, but the preview makes it a *conflict*: "Meerdere subtypes voor ValueStream: BusinessContext/valueStream, BusinessContext/customerJourney". Related to B-09 (choosing between candidates). Rule 3 (exact subtype-key match) and rule 4 (suffix match, `TechnologyService` → ITComponent/`service`) confirmed. | done (0.2.0) |
 
 ### U-01 — diagnosis
 
@@ -51,21 +51,21 @@ Things noticed while testing the round-trip with the export extension (0.7.0+).
 
 | id | date | type | remark | status |
 |---|---|---|---|---|
-| B-01 | 2026-12-29 | bug | A plain export (without *Export card fields as properties*) carries no `tea-alias`, and the preview then proposes to clear the alias of a card that has one (`alias: "APP-A" → ""`). The same holds for every `tea-*` value that is simply absent: absence in a plain export does not mean "empty in Turbo EA". Needs the same treatment as the parent: only change it when the file actually carries the property (a properties export), otherwise leave it. | open |
-| B-02 | 2026-12-29 | bug | A file without `<documentation>` for an element (e.g. an Archi file where the description was emptied) proposes `description: "<old>" → ""`. Decide whether an absent documentation means "clear" or "leave": for a properties export the documentation is always written, so absent = cleared; for a plain export from another tool, absent should probably mean "leave". | open |
-| B-03 | 2026-12-29 | gap | `tea-status` is exported but not imported: an archived card in the file stays as it is (preview says *unchanged*). No way yet to archive/restore from an import. | open |
-| B-04 | 2026-12-29 | gap | `tea-tag` is exported but not imported: tags are lost on a round-trip. | open |
-| B-05 | 2026-12-29 | gap | `tea-stakeholder` is exported (`email=role`) but not imported: stakeholder role assignments are lost on a round-trip. | open |
-| B-06 | 2026-12-29 | gap | `tea-rel-lifecycle-<phase>` is exported but not imported: relation lifecycle dates are lost on a round-trip. | open |
-| B-07 | 2026-12-29 | gap | `tea-parent-label` is exported but not imported. | open |
-| B-08 | 2026-12-29 | wish | A relationship whose endpoint element is not selected in the preview fails at apply time ("Eindpunt niet gevonden (niet geselecteerd of niet aangemaakt)"). Could selecting a relationship auto-select its endpoints, or the preview mark such rows. | open |
-| B-09 | 2026-12-29 | wish | For a pair with several possible relation types (e.g. `Serving` ApplicationComponent–BusinessProcess) the row is a conflict with the candidates in the note; there is no way to choose one in the preview. | open |
-| B-10 | 2026-12-29 | wish | A file from another tool (no `id-<uuid>`, no `tea-*` properties) always creates new cards. Name+type matching to an existing card is not done; decide whether it should be offered (as a conflict row with the existing card, like the sibling-name check). | open |
-| B-11 | 2026-12-29 | minor | The filter chip is one state shared by the *Elements* and *Relationships* tabs: filtering on *conflict* in one tab carries over to the other. | open |
-| B-12 | 2026-12-29 | minor | *Select all* also checks *unchanged* rows (harmless: apply skips them), so the "Apply selected (n)" count includes rows that will not write anything. | open |
-| B-13 | 2026-12-29 | minor | `GET /import/status` is never used by the page. | open |
-| B-14 | 2026-12-29 | i18n | Only English and Dutch bundles exist; the export extension ships 12 languages. Add the other community languages if this is offered to the community repository. | open |
-| B-15 | 2026-12-29 | question | Relation `attributes` are sent wholesale on `update` rows: an attribute that exists on the relation but is not in the file is not cleared (only the file's keys are compared), which matches the card behaviour — confirm this is intended for relations too. | open |
+| B-01 | 2026-12-29 | bug | A plain export (without *Export card fields as properties*) carries no `tea-alias`, and the preview then proposes to clear the alias of a card that has one (`alias: "APP-A" → ""`). The same holds for every `tea-*` value that is simply absent: absence in a plain export does not mean "empty in Turbo EA". Needs the same treatment as the parent: only change it when the file actually carries the property (a properties export), otherwise leave it. | done (0.2.0) |
+| B-02 | 2026-12-29 | bug | A file without `<documentation>` for an element (e.g. an Archi file where the description was emptied) proposes `description: "<old>" → ""`. Decide whether an absent documentation means "clear" or "leave": for a properties export the documentation is always written, so absent = cleared; for a plain export from another tool, absent should probably mean "leave". | done (0.2.0) |
+| B-03 | 2026-12-29 | gap | `tea-status` is exported but not imported: an archived card in the file stays as it is (preview says *unchanged*). No way yet to archive/restore from an import. | done (0.2.0) |
+| B-04 | 2026-12-29 | gap | `tea-tag` is exported but not imported: tags are lost on a round-trip. | done (0.2.0) |
+| B-05 | 2026-12-29 | gap | `tea-stakeholder` is exported (`email=role`) but not imported: stakeholder role assignments are lost on a round-trip. | done (0.2.0) |
+| B-06 | 2026-12-29 | gap | `tea-rel-lifecycle-<phase>` is exported but not imported: relation lifecycle dates are lost on a round-trip. | done (0.2.0) |
+| B-07 | 2026-12-29 | gap | `tea-parent-label` is exported but not imported. | done (0.2.0) |
+| B-08 | 2026-12-29 | wish | A relationship whose endpoint element is not selected in the preview fails at apply time ("Eindpunt niet gevonden (niet geselecteerd of niet aangemaakt)"). Could selecting a relationship auto-select its endpoints, or the preview mark such rows. | done (0.2.0) |
+| B-09 | 2026-12-29 | wish | For a pair with several possible relation types (e.g. `Serving` ApplicationComponent–BusinessProcess) the row is a conflict with the candidates in the note; there is no way to choose one in the preview. | done (0.2.0) |
+| B-10 | 2026-12-29 | wish | A file from another tool (no `id-<uuid>`, no `tea-*` properties) always creates new cards. Name+type matching to an existing card is not done; decide whether it should be offered (as a conflict row with the existing card, like the sibling-name check). | done (0.2.0) |
+| B-11 | 2026-12-29 | minor | The filter chip is one state shared by the *Elements* and *Relationships* tabs: filtering on *conflict* in one tab carries over to the other. | done (0.2.0) |
+| B-12 | 2026-12-29 | minor | *Select all* also checks *unchanged* rows (harmless: apply skips them), so the "Apply selected (n)" count includes rows that will not write anything. | done (0.2.0) |
+| B-13 | 2026-12-29 | minor | `GET /import/status` is never used by the page. | done (0.2.0) |
+| B-14 | 2026-12-29 | i18n | Only English and Dutch bundles exist; the export extension ships 12 languages. Add the other community languages if this is offered to the community repository. | done (0.2.0) |
+| B-15 | 2026-12-29 | question | Relation `attributes` are sent wholesale on `update` rows: an attribute that exists on the relation but is not in the file is not cleared (only the file's keys are compared), which matches the card behaviour — confirm this is intended for relations too. | done (0.2.0) |
 
 ## Done
 

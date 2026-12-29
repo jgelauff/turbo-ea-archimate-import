@@ -100,7 +100,9 @@ function ElementsTable({ rows, selected, onToggle, filter, t }) {
             h(
               mui.TableCell,
               { sx: { fontSize: 12, color: r.warning ? "warning.main" : r.note ? "error.main" : "inherit" } },
-              [r.note, r.warning].filter(Boolean).join(" · ")
+              [r.note, r.warning, r.tags_unknown && r.tags_unknown.length ? "" : ""]
+                .filter(Boolean)
+                .join(" · ")
             )
           )
         )
@@ -109,7 +111,7 @@ function ElementsTable({ rows, selected, onToggle, filter, t }) {
   );
 }
 
-function RelationsTable({ rows, selected, onToggle, filter, t }) {
+function RelationsTable({ rows, selected, onToggle, onChoice, choices, filter, t }) {
   const shown = rows.filter((r) => filter === "all" || r.action === filter);
   return h(
     mui.TableContainer,
@@ -148,7 +150,26 @@ function RelationsTable({ rows, selected, onToggle, filter, t }) {
                 onChange: (e) => onToggle(r.identifier, e.target.checked),
               })
             ),
-            h(mui.TableCell, null, r.relation_type || r.archimate_type),
+            h(
+              mui.TableCell,
+              null,
+              r.candidates && r.candidates.length > 0
+                ? h(
+                    mui.Select,
+                    {
+                      size: "small",
+                      value: choices[r.identifier] || "",
+                      displayEmpty: true,
+                      onChange: (e) => onChoice(r.identifier, e.target.value),
+                      sx: { minWidth: 180, fontSize: 13 },
+                    },
+                    h(mui.MenuItem, { value: "" }, "— " + t("page.chooseRelation") + " —"),
+                    r.candidates.map((c) =>
+                      h(mui.MenuItem, { key: c.key, value: c.key }, c.label + " (" + c.key + ")")
+                    )
+                  )
+                : r.relation_type || r.archimate_type
+            ),
             h(mui.TableCell, null, r.source),
             h(mui.TableCell, null, r.target),
             h(mui.TableCell, null, h(ActionChip, { action: r.action, t })),
@@ -226,9 +247,30 @@ function ArchimateImportPage() {
   const [preview, setPreview] = React.useState(null);
   const [report, setReport] = React.useState(null);
   const [tab, setTab] = React.useState(0);
-  const [filter, setFilter] = React.useState("all");
+  const [filterEl, setFilterEl] = React.useState("all");
+  const [filterRel, setFilterRel] = React.useState("all");
   const [selEl, setSelEl] = React.useState({});
   const [selRel, setSelRel] = React.useState({});
+  const [choices, setChoices] = React.useState({});
+  const [meta, setMeta] = React.useState({ cardTypes: [], relationTypes: [] });
+  const [ready, setReady] = React.useState(true);
+
+  // B-13: the status route says whether the backend side has started; without
+  // it the preview and apply routes answer 503.
+  React.useEffect(() => {
+    let alive = true;
+    api
+      .get("/ext/" + KEY + "/import/status")
+      .then((res) => {
+        if (alive) setReady(!!(res && res.started));
+      })
+      .catch(() => {
+        /* a failed status call is not fatal; the preview reports the 503 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const onFile = async (ev) => {
     const f = ev.target.files && ev.target.files[0];
@@ -258,14 +300,17 @@ function ArchimateImportPage() {
         api.get("/metamodel/types"),
         api.get("/metamodel/relation-types"),
       ]);
+      setMeta({ cardTypes, relationTypes });
       const res = await api.post("/ext/" + KEY + "/import/preview", {
         xml: fileText,
         card_types: cardTypes,
         relation_types: relationTypes,
+        relation_choices: choices,
       });
       setPreview(res);
       setTab(0);
-      setFilter("all");
+      setFilterEl("all");
+      setFilterRel("all");
       // preselect everything that can actually change something
       const el = {};
       for (const r of res.elements) if (r.action === "create" || r.action === "update") el[r.identifier] = true;
@@ -273,6 +318,32 @@ function ArchimateImportPage() {
       for (const r of res.relationships) if (r.action === "create" || r.action === "update") rel[r.identifier] = true;
       setSelEl(el);
       setSelRel(rel);
+    } catch (e) {
+      setError(t("error.preview") + ": " + (e && e.message ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Pick a relation type for a row with several candidates: re-run the
+  // preview with the choice so the row becomes create/update/conflict.
+  const chooseRelation = async (identifier, key) => {
+    const next = { ...choices, [identifier]: key };
+    if (!key) delete next[identifier];
+    setChoices(next);
+    if (!fileText) return;
+    setBusy(true);
+    try {
+      const res = await api.post("/ext/" + KEY + "/import/preview", {
+        xml: fileText,
+        card_types: meta.cardTypes,
+        relation_types: meta.relationTypes,
+        relation_choices: next,
+      });
+      setPreview(res);
+      const rel = {};
+      for (const r of res.relationships) if (r.action === "create" || r.action === "update") rel[r.identifier] = true;
+      setSelRel((prev) => ({ ...prev, ...rel }));
     } catch (e) {
       setError(t("error.preview") + ": " + (e && e.message ? e.message : String(e)));
     } finally {
@@ -292,6 +363,7 @@ function ArchimateImportPage() {
         xml: fileText,
         card_types: cardTypes,
         relation_types: relationTypes,
+        relation_choices: choices,
         element_ids: Object.keys(selEl).filter((k) => selEl[k]),
         relationship_ids: Object.keys(selRel).filter((k) => selRel[k]),
       });
@@ -306,13 +378,31 @@ function ArchimateImportPage() {
 
   const toggle = (setter) => (id, checked) => setter((prev) => ({ ...prev, [id]: checked }));
 
+  // B-08: a relationship can only be written when its two endpoint cards
+  // exist. Checking it also checks the element rows it points at (so a
+  // relationship selected while its endpoints were unselected still works).
+  const toggleRelation = (id, checked) => {
+    setSelRel((prev) => ({ ...prev, [id]: checked }));
+    if (!checked || !preview) return;
+    const row = preview.relationships.find((r) => r.identifier === id);
+    if (!row) return;
+    const endpoints = [row.source_identifier, row.target_identifier].filter(Boolean);
+    if (endpoints.length === 0) return;
+    setSelEl((prev) => {
+      const next = { ...prev };
+      for (const e of endpoints) {
+        const el = preview.elements.find((x) => x.identifier === e);
+        if (el && (el.action === "create" || el.action === "update")) next[e] = true;
+      }
+      return next;
+    });
+  };
+
   const selectBy = (rows, setter, action) => {
     const next = {};
     for (const r of rows) next[r.identifier] = r.action === action;
     setter(next);
   };
-
-  const countSel = (sel) => Object.values(sel).filter(Boolean).length;
 
   const summaryBar = (label, s) =>
     h(
@@ -324,7 +414,7 @@ function ArchimateImportPage() {
       )
     );
 
-  const filterBar = (rows, setter) =>
+  const filterBar = (rows, setter, filter, setFilter) =>
     h(
       mui.Box,
       { sx: { display: "flex", gap: 1, alignItems: "center", mb: 1, flexWrap: "wrap" } },
@@ -356,11 +446,16 @@ function ArchimateImportPage() {
       h(mui.Button, { size: "small", onClick: () => setter({}) }, t("page.chooseNone"))
     );
 
+  // only the rows that will actually write something (skip rows are harmless
+  // but do not count towards "Apply selected (n)")
   const selectAll = (rows, setter) => {
     const next = {};
-    for (const r of rows) next[r.identifier] = r.action !== "conflict";
+    for (const r of rows) next[r.identifier] = r.action === "create" || r.action === "update";
     setter(next);
   };
+
+  const countWritable = (rows, sel) =>
+    rows.filter((r) => sel[r.identifier] && (r.action === "create" || r.action === "update")).length;
 
   return h(
     mui.Box,
@@ -397,12 +492,22 @@ function ArchimateImportPage() {
           { variant: "contained", color: "success", onClick: apply, disabled: busy },
           busy
             ? t("page.applying")
-            : t("page.apply") + " (" + (countSel(selEl) + countSel(selRel)) + ")"
+            : t("page.apply") +
+              " (" +
+              (countWritable(preview.elements, selEl) + countWritable(preview.relationships, selRel)) +
+              ")"
         ),
       h(mui.Box, { sx: { flex: 1 } }),
       preview &&
         h(mui.Typography, { variant: "body2", color: "text.secondary" }, fileText.length + " bytes · " + (preview.model_name || ""))
     ),
+
+    !ready &&
+      h(
+        mui.Alert,
+        { severity: "warning", sx: { mb: 2 } },
+        t("page.notStarted")
+      ),
 
     error && h(mui.Alert, { severity: "error", sx: { mb: 2 } }, error),
 
@@ -458,15 +563,23 @@ function ArchimateImportPage() {
           h(
             mui.Box,
             null,
-            filterBar(preview.elements, setSelEl),
-            h(ElementsTable, { rows: preview.elements, selected: selEl, onToggle: toggle(setSelEl), filter, t })
+            filterBar(preview.elements, setSelEl, filterEl, setFilterEl),
+            h(ElementsTable, { rows: preview.elements, selected: selEl, onToggle: toggle(setSelEl), filter: filterEl, t })
           ),
         tab === 1 &&
           h(
             mui.Box,
             null,
-            filterBar(preview.relationships, setSelRel),
-            h(RelationsTable, { rows: preview.relationships, selected: selRel, onToggle: toggle(setSelRel), filter, t })
+            filterBar(preview.relationships, setSelRel, filterRel, setFilterRel),
+            h(RelationsTable, {
+              rows: preview.relationships,
+              selected: selRel,
+              onToggle: toggleRelation,
+              onChoice: chooseRelation,
+              choices,
+              filter: filterRel,
+              t,
+            })
           ),
         tab === 2 && h(MappingTable, { mapping: preview.mapping, t })
       )

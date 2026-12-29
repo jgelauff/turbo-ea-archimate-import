@@ -61,6 +61,8 @@ P_PARENT = "tea-parent"
 P_LIFECYCLE = "tea-lifecycle-"
 P_ATTR = "tea-attr-"
 P_TAG = "tea-tag"
+P_STAKEHOLDER = "tea-stakeholder"
+P_PARENT_LABEL = "tea-parent-label"
 P_REL_TYPE = "tea-relation-type"
 P_REL_ATTR = "tea-rel-attr-"
 P_REL_LIFECYCLE = "tea-rel-lifecycle-"
@@ -132,6 +134,11 @@ def _child_text(el: ET.Element, local: str) -> str:
     return ""
 
 
+def _has_child(el: ET.Element, local: str) -> bool:
+    """Whether the element has this child at all (an empty one counts)."""
+    return any(_local(child.tag) == local for child in el)
+
+
 def _props_of(el: ET.Element) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for child in el:
@@ -172,6 +179,7 @@ def parse_exchange(xml: str) -> dict[str, Any]:
                         "type": el.get(XSI_TYPE) or "",
                         "name": _child_text(el, "name").strip(),
                         "documentation": _child_text(el, "documentation").strip(),
+                        "has_documentation": _has_child(el, "documentation"),
                         "properties": _props_of(el),
                     }
                 )
@@ -187,6 +195,7 @@ def parse_exchange(xml: str) -> dict[str, Any]:
                         "target": rel.get("target") or "",
                         "name": _child_text(rel, "name").strip(),
                         "documentation": _child_text(rel, "documentation").strip(),
+                        "has_documentation": _has_child(rel, "documentation"),
                         "properties": _props_of(rel),
                     }
                 )
@@ -214,7 +223,19 @@ def _card_type_index(card_types: list[dict]) -> dict[str, list[tuple[str, str | 
 def _choose_card_type(
     archi_type: str, card_types_by_key: dict[str, dict], index: dict[str, list[tuple[str, str | None]]]
 ) -> tuple[str | None, str | None, str]:
-    """(card type, subtype, note) for an ArchiMate® element type."""
+    """(card type, subtype, note) for an ArchiMate® element type.
+
+    1. exactly one card type without a subtype -> that one;
+    2. several card types without a subtype -> conflict (the card type itself
+       is in doubt: BusinessActor -> Organization or Provider, Grouping ->
+       Platform or TechCategory);
+    3. only subtypes of ONE card type -> the subtype whose key, camel cased,
+       equals the element type (valueStream -> BusinessContext/valueStream,
+       customerJourney does not count);
+    4. no exact match but exactly one subtype whose key is a suffix of the
+       element type (service -> TechnologyService) -> that one;
+    5. otherwise a conflict with the candidates in the note.
+    """
     candidates = index.get(archi_type, [])
     if not candidates:
         return None, None, f"Geen kaarttype in het metamodel voor ArchiMate®-element {archi_type}"
@@ -223,6 +244,20 @@ def _choose_card_type(
         return plain[0][0], None, ""
     if len(plain) > 1:
         return None, None, "Meerdere kaarttypen voor " + archi_type + ": " + ", ".join(c[0] for c in plain)
+
+    card_types = {c[0] for c in candidates}
+    if len(card_types) == 1:
+        # only subtypes of one card type: the subtype is the only question
+        exact = [c for c in candidates if _camel(c[1]) == archi_type]
+        if len(exact) == 1:
+            return exact[0][0], exact[0][1], ""
+        suffix = [
+            c for c in candidates
+            if c[1] and archi_type.lower().endswith(str(c[1]).lower())
+        ]
+        if len(suffix) == 1:
+            return suffix[0][0], suffix[0][1], ""
+
     if len(candidates) == 1:
         return candidates[0][0], candidates[0][1], ""
     return (
@@ -235,8 +270,12 @@ def _choose_card_type(
 
 def _choose_relation_type(
     archi_relation: str, source_type: str, target_type: str, relation_types: list[dict]
-) -> tuple[dict | None, list[str]]:
-    """The Turbo EA relation type for an ArchiMate® relationship + card types."""
+) -> tuple[dict | None, list[dict]]:
+    """The Turbo EA relation type for an ArchiMate® relationship + card types.
+
+    Returns (the single match, []) or (None, the candidates) when several
+    relation types fit the pair (or none does: the list is empty then).
+    """
     matches: list[dict] = []
     for rt in relation_types or []:
         if _camel(rt.get("archimate_relationship")) != archi_relation:
@@ -250,7 +289,7 @@ def _choose_relation_type(
             matches.append(rt)
     if len(matches) == 1:
         return matches[0], []
-    return None, [str(m.get("key")) for m in matches]
+    return None, matches
 
 
 def _relation_direction(rt: dict) -> tuple[str, str]:
@@ -328,7 +367,9 @@ def _card_dict(card: Any) -> dict[str, Any]:
         "name": get("name") or "",
         "description": get("description"),
         "parent_id": get("parent_id"),
+        "parent_label": get("parent_label"),
         "alias": get("alias"),
+        "status": get("status") or "ACTIVE",
         "lifecycle": dict(get("lifecycle") or {}),
         "attributes": dict(get("attributes") or {}),
     }
@@ -347,6 +388,7 @@ def _relation_dict(rel: Any) -> dict[str, Any]:
         "target_id": str(get("target_id") or ""),
         "attributes": dict(get("attributes") or {}),
         "description": get("description"),
+        "lifecycle": dict(get("lifecycle") or {}),
     }
 
 
@@ -383,12 +425,38 @@ def build_preview(
     relation_types: list[dict],
     existing_cards: dict[str, dict],
     existing_relations: dict[str, dict],
+    tag_index: dict[str, str] | None = None,
+    tag_by_id: dict[str, str] | None = None,
+    existing_tags: dict[str, list[str]] | None = None,
+    users_by_email: dict[str, dict] | None = None,
+    users_by_id: dict[str, dict] | None = None,
+    existing_stakeholders: dict[str, list[dict]] | None = None,
+    relation_choices: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Everything the preview page shows, computed from the file and the current state.
 
     ``existing_cards`` must also hold the parent cards named by ``tea-parent`` /
     the ``hier-`` links (the route fetches them): a parent that is neither in
     the file nor among the existing cards does not exist and is not written.
+
+    What a missing property means depends on the file. Only a *properties
+    export* (the export extension with "Export card fields as properties":
+    ``tea-card-type`` on the element) carries every value, so there an absent
+    ``tea-alias`` / ``tea-status`` / ``tea-tag`` / ``tea-parent`` means "empty
+    in Turbo EA". A plain export or a file from another tool carries none of
+    them, and absence then means "the file does not say" — the existing value
+    is left alone. The same goes for ``<documentation>``: absent in a plain
+    export leaves the description, absent in a properties export clears it.
+
+    ``tag_index`` maps a lower-cased tag name to its tag id, ``tag_by_id``
+    the tag id to its name and ``existing_tags`` a card id to its tag ids.
+    ``users_by_email`` maps a lower-cased e-mail to the user ``{id, email}``,
+    ``users_by_id`` the id to the same dict, and ``existing_stakeholders`` a
+    card id to its ``{user_id, role}`` rows. Without them (or when the file
+    has no such properties) tags and stakeholders are not compared.
+    ``relation_choices`` maps a relationship identifier to the Turbo EA
+    relation type the user picked in the preview for a pair with several
+    candidates (see ``_choose_relation_type``).
     """
     parsed = parse_exchange(xml)
     card_types_by_key = {str(t.get("key") or ""): t for t in card_types or []}
@@ -426,6 +494,12 @@ def build_preview(
 
         card_id = _card_id_of(identifier, props)
         row["card_id"] = card_id
+        # A properties export (the export extension with "Export card fields
+        # as properties") carries every tea-* value, so an absent one means
+        # "empty in Turbo EA". A plain export or a file from another tool
+        # carries none: absence there means "the file does not say".
+        props_export = P_CARD_TYPE in props
+        row["properties_export"] = props_export
 
         # card type: the export property when present and known, else the
         # card type of the existing card (by id), else the metamodel mapping.
@@ -469,6 +543,10 @@ def build_preview(
             field = field_defs.get((ctype, key))
             attributes[key] = _coerce_value(values, (field or {}).get("type"))
         alias = (props.get(P_ALIAS) or [None])[0]
+        alias_known = P_ALIAS in props or props_export
+        status = (props.get(P_STATUS) or [None])[0]
+        status_known = P_STATUS in props or props_export
+        parent_label = (props.get(P_PARENT_LABEL) or [None])[0]
         parent_id = (props.get(P_PARENT) or [None])[0]
         # Whether the file says anything about this element's parent at all:
         # a tea-parent property, a hier- link, or the tea-card-type of a
@@ -479,6 +557,14 @@ def build_preview(
         # Then the parent is unknown here and the existing parent must be left
         # alone, not cleared.
         parent_known = P_PARENT in props or identifier in parent_links or P_CARD_TYPE in props
+        tag_names = [str(v) for v in (props.get(P_TAG) or []) if str(v).strip()]
+        stakeholder_lines = [str(v) for v in (props.get(P_STAKEHOLDER) or []) if str(v).strip()]
+        # documentation: the export writes it when the card has one, so in a
+        # properties export an absent one means "empty"; in a plain export or
+        # another tool's file, absent means the file does not say.
+        documentation_known = el.get("has_documentation", False) or props_export
+        documentation = (el["documentation"] if documentation_known else
+                         (existing.get("description") if existing is not None else "") or "")
         if not parent_id and identifier in parent_links:
             parent_identifier = parent_links[identifier]
             parent_row = next(
@@ -514,17 +600,33 @@ def build_preview(
 
         desired = {
             "name": el["name"],
-            "description": el["documentation"],
+            "description": documentation,
             "subtype": subtype,
             "alias": alias,
             "parent_id": parent_id,
+            "parent_label": parent_label,
+            "status": status or (existing.get("status") if existing is not None else "ACTIVE"),
             "lifecycle": lifecycle,
             "attributes": attributes,
+            "tags": tag_names,
+            "stakeholders": stakeholder_lines,
         }
         # No parent information in the file: keep whatever the card has.
         row["parent_known"] = parent_known
         if not parent_known:
             desired["parent_id"] = existing.get("parent_id") if existing is not None else None
+        # a value the file does not carry keeps the existing one
+        if not alias_known:
+            desired["alias"] = existing.get("alias") if existing is not None else None
+        if not status_known:
+            desired["status"] = existing.get("status") if existing is not None else "ACTIVE"
+        row["alias_known"] = alias_known
+        row["status_known"] = status_known
+        row["documentation_known"] = documentation_known
+        row["tags_known"] = bool(tag_names) or (props_export and P_TAG in props)
+        row["stakeholders_known"] = bool(stakeholder_lines) or (
+            props_export and P_STAKEHOLDER in props
+        )
         row["desired"] = desired
 
         if existing is not None and existing["type"] != ctype:
@@ -540,7 +642,18 @@ def build_preview(
             row["action"] = "create"
         else:
             changes: dict[str, dict[str, Any]] = {}
-            for field in ("name", "description", "subtype", "alias", "parent_id"):
+            fields = ["name", "description", "subtype", "alias", "parent_id", "parent_label", "status"]
+            if not documentation_known:
+                fields.remove("description")
+            if not alias_known:
+                fields.remove("alias")
+            if not status_known:
+                fields.remove("status")
+            if not parent_known:
+                fields.remove("parent_id")
+            if not parent_label and (existing.get("parent_label") or "") == "":
+                fields.remove("parent_label")
+            for field in fields:
                 new = desired.get(field)
                 old = existing.get(field)
                 if new is None and old in (None, ""):
@@ -555,8 +668,84 @@ def build_preview(
             for key, value in attributes.items():
                 if not _same(old_attributes.get(key), value):
                     changes[f"attr.{key}"] = {"old": old_attributes.get(key, ""), "new": value}
+            # status: archived <-> active is a change of the status field; the
+            # bridge has archive_card / restore_card for it, not update_card
+            if "status" in changes and changes["status"]["new"] not in ("ACTIVE", "ARCHIVED"):
+                changes.pop("status")
             row["changes"] = changes
             row["action"] = "update" if changes else "skip"
+
+        # tags and stakeholders: resolve the names / e-mail addresses to ids
+        # for a new card as well as for a changed one
+        if row["tags_known"] and tag_index and existing_tags is not None:
+            wanted_names = [n.strip() for n in tag_names if n.strip()]
+            wanted_ids = []
+            unknown_tags = []
+            for n in wanted_names:
+                tid = tag_index.get(n.lower())
+                if tid:
+                    wanted_ids.append(tid)
+                else:
+                    unknown_tags.append(n)
+            row["tags_to_set"] = wanted_ids
+            row["tags_unknown"] = unknown_tags
+            if unknown_tags:
+                row["warning"] = (row.get("warning") + " · " if row.get("warning") else "") + (
+                    "Onbekende tag(s): " + ", ".join(unknown_tags) + " (worden niet gezet)"
+                )
+            if existing is not None:
+                have_ids = list(existing_tags.get(existing["id"], []))
+                if sorted(set(wanted_ids)) != sorted(set(have_ids)):
+                    row["changes"]["tags"] = {
+                        "old": ", ".join(sorted((tag_by_id or {}).get(t, t) for t in have_ids)),
+                        "new": ", ".join(sorted(wanted_names)),
+                    }
+                if row["changes"] and row["action"] == "skip":
+                    row["action"] = "update"
+        if row["stakeholders_known"] and users_by_email and existing_stakeholders is not None:
+            wanted = []
+            unknown_users = []
+            for line in stakeholder_lines:
+                who, _, role = line.partition("=")
+                email = who.strip().lower()
+                role = role.strip()
+                if not email or not role:
+                    continue
+                user = users_by_email.get(email)
+                if user is None:
+                    unknown_users.append(who.strip())
+                    continue
+                wanted.append((user["id"], role))
+            row["stakeholders_to_add"] = [{"user_id": uid, "role": r} for uid, r in wanted]
+            row["stakeholders_unknown"] = unknown_users
+            if unknown_users:
+                row["warning"] = (row.get("warning") + " · " if row.get("warning") else "") + (
+                    "Onbekende gebruiker(s): " + ", ".join(unknown_users) + " (worden niet toegewezen)"
+                )
+            if existing is not None:
+                have = sorted((s_row["user_id"], s_row["role"])
+                              for s_row in existing_stakeholders.get(existing["id"], []))
+                if sorted(set(wanted)) != have:
+                    def label(pairs: list[tuple[str, str]]) -> str:
+                        return ", ".join(f"{who}={role}" for who, role in pairs)
+
+                    known_users = users_by_id or {}
+                    row["changes"]["stakeholders"] = {
+                        "old": label(sorted(
+                            (known_users.get(uid, {}).get("email") or uid, role)
+                            for uid, role in have
+                        )),
+                        "new": label(sorted(
+                            (line.partition("=")[0].strip().lower(),
+                             line.partition("=")[2].strip())
+                            for line in stakeholder_lines
+                        )),
+                    }
+                row["stakeholders_to_remove"] = [
+                    {"user_id": uid, "role": r} for uid, r in have if (uid, r) not in set(wanted)
+                ]
+                if row["changes"] and row["action"] == "skip":
+                    row["action"] = "update"
 
         elements_out.append(row)
         by_identifier[identifier] = row
@@ -643,9 +832,30 @@ def build_preview(
         rt, candidates = _choose_relation_type(
             archi_relation, source_el["card_type"], target_el["card_type"], relation_types
         )
+        if rt is None and candidates:
+            # several relation types fit this pair: the preview offers the
+            # candidates and the user picks one (relation_choices)
+            row["candidates"] = [
+                {
+                    "key": c["key"],
+                    "label": c.get("label") or c["key"],
+                    "source_type": c.get("source_type_key"),
+                    "target_type": c.get("target_type_key"),
+                    "inverse": bool(c.get("archimate_inverse")),
+                }
+                for c in candidates
+            ]
+            picked = (relation_choices or {}).get(identifier, "")
+            if picked:
+                chosen = next((c for c in candidates if c["key"] == picked), None)
+                if chosen is not None:
+                    rt = chosen
+                    candidates = []
         if rt is None:
             if candidates:
-                row["note"] = "Meerdere relatietypen mogelijk: " + ", ".join(candidates)
+                row["note"] = "Meerdere relatietypen mogelijk: " + ", ".join(
+                    str(c.get("key")) for c in candidates
+                )
             else:
                 row["note"] = (
                     f"Geen Turbo EA-relatietype voor {archi_relation} tussen "
@@ -676,7 +886,16 @@ def build_preview(
                 key = ref[len(P_REL_ATTR):]
                 attributes[key] = _coerce_value(values, (schema.get(key) or {}).get("type"))
         row["attributes"] = attributes
-        row["desired"] = {"description": rel["name"], "attributes": attributes}
+        rel_lifecycle = {
+            phase: (rel["properties"].get(P_REL_LIFECYCLE + phase) or [""])[0]
+            for phase in LIFECYCLE_PHASES
+            if (rel["properties"].get(P_REL_LIFECYCLE + phase) or [""])[0]
+        }
+        row["desired"] = {
+            "description": rel["name"],
+            "attributes": attributes,
+            "lifecycle": rel_lifecycle,
+        }
 
         rel_id = _relationship_id_of(identifier)
         existing = existing_relations.get(rel_id) if rel_id else None
@@ -699,6 +918,13 @@ def build_preview(
                 if not _same((existing.get("attributes") or {}).get(key), value):
                     changes[f"attr.{key}"] = {
                         "old": (existing.get("attributes") or {}).get(key, ""),
+                        "new": value,
+                    }
+            old_rel_lifecycle = existing.get("lifecycle") or {}
+            for phase, value in rel_lifecycle.items():
+                if not _same(old_rel_lifecycle.get(phase), value):
+                    changes[f"lifecycle.{phase}"] = {
+                        "old": old_rel_lifecycle.get(phase) or "",
                         "new": value,
                     }
             row["changes"] = changes
@@ -828,6 +1054,7 @@ class ImportRequest(BaseModel):
     xml: str
     card_types: list[dict[str, Any]] = []
     relation_types: list[dict[str, Any]] = []
+    relation_choices: dict[str, str] = {}
 
 
 class ApplyRequest(ImportRequest):
@@ -863,6 +1090,71 @@ async def _existing_state(
                 d = _relation_dict(rel)
                 relations[d["id"]] = d
     return cards, relations
+
+
+async def _caps_state(ctx: ExtensionContext, identifier_rows: list[tuple[str, str | None]]) -> dict[str, Any]:
+    """Tags, users and stakeholders the preview needs, best effort.
+
+    Every call is wrapped: a missing grant (core.users.read, or a bridge
+    without the tag / stakeholder methods) only means that part is not
+    compared, never that the preview fails.
+    """
+    out: dict[str, Any] = {}
+    card_ids = sorted({cid for cid, _ in identifier_rows if cid})
+
+    tag_index: dict[str, str] = {}
+    tag_by_id: dict[str, str] = {}
+    try:
+        for group in await ctx.data.get_tag_groups():
+            for tag in group.get("tags") or []:
+                if not tag.get("id") or not tag.get("name"):
+                    continue
+                tag_index[str(tag["name"]).strip().lower()] = str(tag["id"])
+                tag_by_id[str(tag["id"])] = str(tag["name"])
+    except Exception:  # noqa: BLE001 - no grant or no bridge: no tag check
+        tag_index, tag_by_id = {}, {}
+    out["tag_index"] = tag_index
+    out["tag_by_id"] = tag_by_id
+
+    existing_tags: dict[str, list[str]] = {}
+    if card_ids and tag_by_id:
+        for cid in card_ids:
+            try:
+                existing_tags[cid] = [str(t) for t in await ctx.data.get_card_tags(cid)]
+            except Exception:  # noqa: BLE001
+                existing_tags[cid] = []
+    out["existing_tags"] = existing_tags
+
+    users_by_email: dict[str, dict] = {}
+    users_by_id: dict[str, dict] = {}
+    try:
+        users = ctx.users
+        for user in await users.list(include_inactive=True):
+            item = {
+                "id": str(user.id),
+                "email": str(user.email or ""),
+                "display_name": str(user.display_name or ""),
+            }
+            if item["email"]:
+                users_by_email[item["email"].strip().lower()] = item
+            users_by_id[item["id"]] = item
+    except Exception:  # noqa: BLE001 - no core.users.read grant: no stakeholder check
+        users_by_email, users_by_id = {}, {}
+    out["users_by_email"] = users_by_email
+    out["users_by_id"] = users_by_id
+
+    existing_stakeholders: dict[str, list[dict]] = {}
+    if card_ids and users_by_id:
+        try:
+            rows = await ctx.data.get_stakeholders_for(card_ids)
+            for row in rows:
+                existing_stakeholders.setdefault(str(row.card_id), []).append(
+                    {"user_id": str(row.user_id), "role": str(row.role)}
+                )
+        except Exception:  # noqa: BLE001
+            existing_stakeholders = {}
+    out["existing_stakeholders"] = existing_stakeholders
+    return out
 
 
 def _identifiers_in(xml: str) -> list[tuple[str, str | None]]:
@@ -903,12 +1195,15 @@ async def import_preview(
     try:
         scan = _identifiers_in(body.xml)
         existing_cards, existing_relations = await _existing_state(ctx, scan)
+        caps = await _caps_state(ctx, scan)
         preview = build_preview(
             xml=body.xml,
             card_types=body.card_types,
             relation_types=body.relation_types,
             existing_cards=existing_cards,
             existing_relations=existing_relations,
+            relation_choices=getattr(body, "relation_choices", {}) or {},
+            **caps,
         )
         await _check_sibling_conflicts(ctx, preview)
         return preview
@@ -930,12 +1225,15 @@ async def import_apply(
     try:
         scan = _identifiers_in(body.xml)
         existing_cards, existing_relations = await _existing_state(ctx, scan)
+        caps = await _caps_state(ctx, scan)
         preview = build_preview(
             xml=body.xml,
             card_types=body.card_types,
             relation_types=body.relation_types,
             existing_cards=existing_cards,
             existing_relations=existing_relations,
+            relation_choices=getattr(body, "relation_choices", {}) or {},
+            **caps,
         )
         await _check_sibling_conflicts(ctx, preview)
     except ET.ParseError as exc:
@@ -1001,6 +1299,42 @@ async def import_apply(
                         await ctx.data.update_card(row["card_id"], patch)
                     report["updated"] += 1
             except Exception as exc:  # noqa: BLE001 - report per row, keep going
+                report["errors"].append(
+                    {"identifier": row["identifier"], "name": row["name"], "error": _error_text(exc)}
+                )
+                continue
+
+            # status, tags and stakeholders are separate bridge calls on the
+            # same card (the card exists now, also for a create row)
+            card_id = created_ids.get(row["identifier"]) or row.get("card_id")
+            if not card_id:
+                continue
+            try:
+                status = (row.get("desired") or {}).get("status") or "ACTIVE"
+                change_status = row["action"] == "create" or "status" in row.get("changes", {})
+                if change_status and status in ("ACTIVE", "ARCHIVED"):
+                    if status == "ARCHIVED":
+                        await ctx.data.archive_card(card_id)
+                    elif row["action"] == "create":
+                        # a new card is ACTIVE already
+                        pass
+                    else:
+                        await ctx.data.restore_card(card_id)
+                if row.get("tags_known") and row.get("tags_to_set") is not None:
+                    tag_ids = row.get("tags_to_set") or []
+                    if row["action"] == "create" or "tags" in row.get("changes", {}):
+                        await ctx.data.set_card_tags(card_id, tag_ids)
+                if row.get("stakeholders_known") and row.get("stakeholders_to_add") is not None:
+                    if row["action"] == "create" or "stakeholders" in row.get("changes", {}):
+                        for assignment in row.get("stakeholders_to_add") or []:
+                            await ctx.data.assign_stakeholder(
+                                card_id, assignment["user_id"], assignment["role"]
+                            )
+                        for assignment in row.get("stakeholders_to_remove") or []:
+                            await ctx.data.remove_stakeholder(
+                                card_id, assignment["user_id"], assignment["role"]
+                            )
+            except Exception as exc:  # noqa: BLE001
                 report["errors"].append(
                     {"identifier": row["identifier"], "name": row["name"], "error": _error_text(exc)}
                 )
@@ -1099,14 +1433,18 @@ async def import_apply(
                     }
                 )
                 continue
+            desired_rel = row.get("desired") or {}
             try:
-                await ctx.data.upsert_relation(
-                    type=row["relation_type"],
-                    source_id=source_id,
-                    target_id=target_id,
-                    attributes=(row.get("desired") or {}).get("attributes") or None,
-                    description=row["name"] or None,
-                )
+                kwargs = {
+                    "type": row["relation_type"],
+                    "source_id": source_id,
+                    "target_id": target_id,
+                    "attributes": desired_rel.get("attributes") or None,
+                    "description": row["name"] or None,
+                }
+                if desired_rel.get("lifecycle"):
+                    kwargs["lifecycle"] = desired_rel["lifecycle"]
+                await ctx.data.upsert_relation(**kwargs)
                 report["updated" if row["action"] == "update" else "created"] += 1
             except Exception as exc:  # noqa: BLE001
                 report["errors"].append(

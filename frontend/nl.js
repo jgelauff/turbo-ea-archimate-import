@@ -34,6 +34,8 @@ export default {
   "page.column.action": "Actie",
   "page.column.note": "Toelichting",
   "page.column.changes": "Wijzigingen",
+  "page.notStarted": "De backend van de extensie is nog niet gestart. Herstart de Turbo EA-backend en laad deze pagina opnieuw.",
+  "page.chooseRelation": "kies relatietype",
   "page.column.relation": "Relatietype",
   "page.column.source": "Bron",
   "page.column.target": "Doel",
