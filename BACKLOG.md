@@ -9,8 +9,37 @@ version that fixed it).
 
 ## Remarks from the user
 
-_None yet. Add remarks here (or in chat); they are worked into the list below
-with an id and a date._
+| id | date | remark | status |
+|---|---|---|---|
+| U-01 | 2026-12-29 | A `ValueStream` in an ArchiMate® model (from another tool: no `tea-*` properties) must map to the card type `BusinessContext` with subtype `valueStream`, but the preview makes it a *conflict*: "Meerdere subtypes voor ValueStream: BusinessContext/valueStream, BusinessContext/customerJourney". Related to B-09 (choosing between candidates). | open |
+
+### U-01 — diagnosis
+
+`_choose_card_type()` returns a conflict as soon as an ArchiMate® element type has
+more than one candidate in the metamodel. For `ValueStream` both candidates are a
+subtype of the same card type: `BusinessContext/valueStream` and
+`BusinessContext/customerJourney`. The card type is not in doubt there — only the
+subtype is, and one of the two names the element exactly:
+
+- `camel(valueStream)` = `ValueStream` = the element type → pick `valueStream`;
+- `camel(customerJourney)` = `CustomerJourney` → does not match.
+
+Proposed rule in `_choose_card_type()` (does not change the genuinely ambiguous
+elements — `BusinessActor` → Organization/Provider and `Grouping` →
+Platform/TechCategory stay a conflict on the card type):
+
+1. exactly one plain card type (no subtype) → use it (as now: `Capability` →
+   BusinessCapability, `BusinessProcess` → BusinessProcess);
+2. several plain card types → conflict (as now);
+3. only subtypes of **one** card type → pick the one whose subtype key, camel
+   cased, equals the element type (`valueStream` → ValueStream);
+4. no exact match, but exactly one subtype whose name is a suffix of the element
+   type (`service` → TechnologyService) → pick that one;
+5. otherwise → conflict with the candidates, as now.
+
+Rule 4 would also settle `TechnologyService` (ITComponent/`saas`, `paas`,
+`service` → `service`); to confirm whether that is wanted, or whether
+`TechnologyService` should stay a conflict.
 
 ## Findings from the maintainer
 
