@@ -383,6 +383,125 @@ effect) only shows in the result per row after apply.
 
 ---
 
+## 7. Using the extensions through the API
+
+Both extensions are ordinary Turbo EA backend extensions: their routes are mounted
+under the extension's own key and use the same login and permissions as the rest
+of Turbo EA, so everything the two pages do can also be done with a script or a
+CI job.
+
+### What is exposed
+
+| What | Where |
+|---|---|
+| Export | `POST /api/v1/ext/local-jgelauff--archimate-export/export/archimate` |
+| Import preview | `POST /api/v1/ext/local-jgelauff--archimate-import/import/preview` |
+| Import apply | `POST /api/v1/ext/local-jgelauff--archimate-import/import/apply` |
+| Import status | `GET /api/v1/ext/local-jgelauff--archimate-import/import/status` — `{"started", "key"}`: whether the extension backend has started |
+| Installed extensions | `GET /api/v1/admin/extensions` — key, version, `status` (`installed`), `enabled`, `capabilities`, `publisher_trusted`, `entitlement`, `last_error` |
+| Extension files | `/api/v1/ext-assets/<key>/<version>/…` (logo and other static assets) |
+
+The pages in the UI (the Admin menu item with its checkboxes and preview tabs)
+are frontend contributions, not API calls: the page calls the same
+`/api/v1/ext/...` routes with the signed-in user's token. Turbo EA's own REST API
+(`/api/v1/cards`, `/api/v1/metamodel/types`, `/api/v1/metamodel/relation-types`,
+`/api/v1/diagrams`, …) is what the pages use to feed those routes.
+
+### Authentication and permissions
+
+1. `POST /api/v1/auth/login` with `{"email": …, "password": …}` returns
+   `{"access_token": …, "token_type": "bearer"}`.
+2. Send the token as `Authorization: Bearer <token>`.
+3. The export needs the permission `ext.local-jgelauff--archimate-export.export`;
+   the import `ext.local-jgelauff--archimate-import.import`. Without a token or
+   without the permission the route answers 401/403.
+4. Writes go through the extension data bridge (`ctx.data`), so they pass Turbo
+   EA's validation and land in the audit log as `ArchiMate® import <model name>`
+   (rollback in **Admin → Audit log**), exactly like an import from the page.
+
+### What the requests carry
+
+The export and import routes take the metamodel answers from the page along, so
+a script must send the same context:
+
+| Field | Request | Content |
+|---|---|---|
+| `card_types` | export, preview, apply | the list of card types with their ArchiMate® mapping and `fields_schema` — `GET /api/v1/metamodel/types` |
+| `relation_types` | export, preview, apply | the list of relation types with `archimate_relationship` / `archimate_inverse` — `GET /api/v1/metamodel/relation-types` |
+| `export_properties`, `export_hierarchy`, `include_diagrams`, `include_archived`, `diagrams_archimate_only`, `diagrams_loose_archimate`, `card_link_property` | export | the checkboxes of the page (all off by default) |
+| `diagrams` | export | diagram payloads `{id, name, data}` where `data` is the object of `GET /api/v1/diagrams/{id}` (`{xml, notation}`), only for *Export diagrams as views* |
+| `base_url`, `name` | export | the Turbo EA origin for the card link and the model name |
+| `xml` | preview, apply | the exchange file as text |
+| `relation_choices` | preview, apply | `{relationship identifier: relation type key}`, for the *choose relation type* dropdown (R-03/B-09) |
+| `element_ids`, `relationship_ids` | apply | which rows to write |
+
+The export answers with `{"filename", "xml", "report"}`; the report is the same
+counts the page shows (elements, relationships, skipped cards, unmapped types,
+invalid relationships, property definitions, hierarchy, views). Preview answers
+with `{"sha256", "model_name", "elements", "relationships", "summary", "mapping"}`;
+apply with `{"created", "updated", "skipped", "conflicts", "errors", "batch_label",
+"batch_labels"}` (the audit batch label(s) and, per failed row, identifier, name
+and error).
+
+A request without the metamodel lists is accepted but exports nothing: every card
+type and relation type then counts as unmapped (all 442 cards in
+`skipped_cards`). An XML that is not an exchange file answers 400 with
+*Not an ArchiMate® exchange file: the root element is not `<model>`*.
+
+### Example
+
+```bash
+BASE=http://localhost
+TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.org","password":"…"}' | jq -r .access_token)
+
+# 1. the metamodel the export needs
+curl -s -H "Authorization: Bearer $TOKEN" $BASE/api/v1/metamodel/types > types.json
+curl -s -H "Authorization: Bearer $TOKEN" $BASE/api/v1/metamodel/relation-types > reltypes.json
+
+# 2. export (properties on, hierarchy on)
+jq -n --slurpfile t types.json --slurpfile r reltypes.json \
+  '{card_types: $t[0], relation_types: $r[0], export_properties: true,
+    export_hierarchy: true, base_url: "http://localhost"}' > export_req.json
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  --data @export_req.json $BASE/api/v1/ext/local-jgelauff--archimate-export/export/archimate \
+  | jq -r .xml > model.xml
+
+# 3. preview of the same file (round-trip check: everything "skip")
+jq -n --rawfile x model.xml --slurpfile t types.json --slurpfile r reltypes.json \
+  '{xml: $x, card_types: $t[0], relation_types: $r[0]}' > preview_req.json
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  --data @preview_req.json $BASE/api/v1/ext/local-jgelauff--archimate-import/import/preview \
+  | jq .summary
+```
+
+Tested this way on a local instance: the export of 442 cards and 869 relations
+came back, and the preview of that file reported 442 elements and 869
+relationships all *skip* (0 create, 0 update, 0 conflict); changing one name in
+the file gave exactly one *update*. With one diagram added to `diagrams` (from
+`GET /api/v1/diagrams/{id}`) the report showed `views: 1`, 12 nodes and 10
+connections. A request without `card_types`/`relation_types` is accepted but
+exports nothing (`skipped_cards: 442`); a file that is not an exchange model
+answers 400.
+
+### Limits
+
+- Only the routes above exist; the extensions offer no webhook, no scheduled job
+  and no bulk endpoint. A script that wants to apply an import must call
+  `preview` first (it returns the identifiers) and then pass the chosen
+  `element_ids` / `relationship_ids` to `apply`.
+- `apply` writes immediately and cannot be previewed by the route itself — use
+  `preview` first (it returns the identifiers) and pass the chosen rows to
+  `apply`. A rollback is the audit batch (Admin → Audit log); a diagram created
+  via the frontend route (V-04, future) is not in it.
+- The routes are tied to the extension's internal API and to the shape of the
+  metamodel answers; a new extension version may add fields to the request. The
+  import's `relation_choices` already depends on the relation type keys of the
+  instance.
+
+---
+
 ## Appendix A — ArchiMate® element → card type (Turbo EA default metamodel)
 
 | ArchiMate® element | Card type / subtype | Note |
