@@ -29,6 +29,11 @@ bridge (grant `core.cards.write`), lands in one audited batch
 
 ## Using the page
 
+For the full story — export, a round-trip through another tool (Archi, BiZZdesign, …) and
+importing an external model, including which properties are editable and their domain
+values — see [`archimate-migration-sync.md`](archimate-migration-sync.md), shared with the
+ArchiMate® Export extension.
+
 1. **Choose an ArchiMate® exchange file (.xml)** — typically the file written by
    the *ArchiMate® Export* extension with *Export card fields as properties*
    ticked (and optionally *Export the card hierarchy as aggregation

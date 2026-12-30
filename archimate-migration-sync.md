@@ -1,0 +1,583 @@
+# ArchiMate® exports, round-trips and imports
+
+**Applies to:** ArchiMate® Export 0.8.3 and ArchiMate® Import 0.2.2 on a Turbo EA instance.
+**File format:** ArchiMate® Model Exchange File Format 3.x (XML, namespace
+`http://www.opengroup.org/xsd/archimate/3.0/`).
+
+This document is shared by the export and the import extension and lives in both
+repositories under the same name. Where a paragraph describes a limitation that is
+already a backlog item, the item's id is given: **E-xx** refers to
+[`BACKLOG.md`](BACKLOG.md) in the export repository, **R-xx** to the one in the
+import repository. A gap marked with an id is a known gap, not a promise of a
+release date.
+
+---
+
+## 1. Overview
+
+There are three ways to use the two extensions. They share the same file format
+but differ in what the import does with it.
+
+| Goal | Route | What the import does |
+|---|---|---|
+| **Export** — view the Turbo EA model in an ArchiMate® tool | Export → `*.xml` → Archi / BiZZdesign / … | (nothing) |
+| **Round-trip** — export, edit in an external tool, import back | Export with *Export card fields as properties* → edit → Import | Updates existing cards and relations by id; creates new ones |
+| **External model** — an ArchiMate® model that did not come from Turbo EA | Archi / other tool → `*.xml` → Import | New cards and relations, mapped through the ArchiMate® mapping of the metamodel |
+
+The import **never deletes** and **never changes the metamodel**. Every import
+lands in one or more audit batches (`ArchiMate® import <model name>`, split into
+`… (2)`, `(3)`, … above 500 write operations) that can be rolled back in one go
+in **Admin → Audit log**.
+
+---
+
+## 2. Exporting from Turbo EA
+
+**Admin → ArchiMate® Export.** Six checkboxes, all off by default; then
+**Download XML**.
+
+| Option | What it does |
+|---|---|
+| Include archived cards | Archived cards are exported too. |
+| Export diagrams as views | Each diagram becomes a `<view>` (one per page). |
+| Only diagrams in ArchiMate® notation | Limits the views to diagrams with notation `archimate`. |
+| Create ArchiMate® elements for shapes without a card link | Loose ArchiMate® stencils on a canvas become real elements (id `shape-…`); they do not exist in Turbo EA. |
+| **Export card fields as properties** | Needed for a round-trip: all `tea-*` properties are written. |
+| Export card hierarchy as aggregation relationships | Parent–child becomes an `Aggregation` (for an Initiative: `Composition`) with id `hier-<parent>-<child>`. |
+
+The report after the download counts elements, relations, skipped cards (card
+types without an ArchiMate® element), relations written as **Association** (the
+ArchiMate® matrix does not allow the original relation type between those two
+element types), views and hierarchy links.
+
+### What is in the file
+
+- **Elements** — identifier `id-<card-uuid>`, `xsi:type` = ArchiMate® element type
+  of the card type (or subtype), `<name>`, optionally `<documentation>`
+  (= description), and `<properties>`.
+- **Relationships** — identifier `rel-<relation-uuid>`, `xsi:type` = ArchiMate®
+  relationship type, `source`/`target` in ArchiMate® direction, `<name>`
+  (= the relation's description), and `<properties>`.
+- **Hierarchy** — `hier-<parent-uuid>-<child-uuid>` with `xsi:type="Aggregation"`
+  (or `Composition`), only with the hierarchy option.
+- **Views** — only with the diagrams option.
+- **`<propertyDefinitions>`** — one definition per property used, with
+  `identifier` = the `tea-*` key and `type` (`string`, `number`, `boolean`,
+  `currency`, `date`).
+
+### Properties of an element (only with *Export card fields as properties*)
+
+| Property (`propertyDefinitionRef`) | Content | Domain |
+|---|---|---|
+| `prop-turboea-card` | Link to the card: `<base>/cards/<uuid>` (always present, also without the option) | URL |
+| `tea-card-type` | Card type key | Card type from the metamodel, e.g. `Application` |
+| `tea-subtype` | Subtype key | Subtype of that card type, e.g. `businessApplication` |
+| `tea-status` | `ACTIVE` or `ARCHIVED` | see column |
+| `tea-alias` | Alias | free text |
+| `tea-parent` | Card uuid of the parent | existing card or an element in the same file |
+| `tea-parent-label` | Label on the link to the parent | free text |
+| `tea-lifecycle-plan`, `-phaseIn`, `-active`, `-phaseOut`, `-endOfLife` | Lifecycle date | `YYYY-MM-DD` |
+| `tea-attr-<field key>` | Card field | see § 5 and appendix B |
+| `tea-tag` | Tag name (one `<value>` per tag) | existing tag name |
+| `tea-stakeholder` | `<e-mail>=<role>` (one `<value>` per assignment) | existing user; role free text (validated by Turbo EA, see R-08) |
+
+Derived fields (`hierarchyLevel`, `capabilityLevel`) are **not** exported; Turbo EA
+recomputes them from the parent relation.
+
+Not exported: `Card.reference` (the human-readable code such as `APP-00001`) —
+see E-08.
+
+### Properties of a relationship
+
+| Property | Content | Domain |
+|---|---|---|
+| `tea-relation-type` | Relation type key, e.g. `relAppToBizCtx` | relation type from the metamodel |
+| `tea-rel-attr-<field key>` | Own field of the relation type | see appendix C |
+| `tea-rel-lifecycle-<phase>` | Lifecycle date of the relation | `YYYY-MM-DD` |
+
+The model itself carries `tea-export-version` (the version of the export
+extension).
+
+Model-level metadata (Dublin Core `title`, `creator`, …) and the model
+`<documentation>` are not written yet — see E-06. The model `<name>` is the fixed
+text "Turbo EA repository" — see E-07.
+
+---
+
+## 3. Round-trip: export, edit, import back
+
+1. **Admin → ArchiMate® Export**: tick *Export card fields as properties* (and
+   optionally *Export card hierarchy as aggregation relationships*), download the
+   XML file.
+2. Edit the file in an external tool or in a text editor (see § 5 for what is safe
+   to change).
+3. **Admin → ArchiMate® Import**: choose the file, click **Check against the
+   metamodel**.
+4. Walk the **Elements** and **Relationships** tabs:
+
+| Action | Meaning |
+|---|---|
+| **new** | No card/relation with this id: will be created. |
+| **changed** | Exists and something differs; the changes are shown as `old → new`. |
+| **unchanged** | Exists and nothing differs. Not selectable. |
+| **conflict** | Cannot be imported; the note says why. Not selectable. |
+
+5. Select (filter chips, *New only*, *Changed only*, *Select all*, *Select none*)
+   and click **Apply selected**.
+
+Write operations run in three passes: cards first (name, description, subtype,
+fields, lifecycle), then parent links, then relations. A new card gets a new uuid;
+references to the old id in the same file (children, relations) are rewritten to
+it.
+
+### What the import reads from the file
+
+| In the file | Effect |
+|---|---|
+| element id `id-<uuid>` or `prop-turboea-card` with a uuid | Existing card with that id → update instead of create |
+| `tea-card-type`, `tea-subtype` | Card type and subtype (wins over the ArchiMate® mapping) |
+| `<name>` | Card name |
+| `<documentation>` | Description |
+| `tea-status` | `ARCHIVED` archives, `ACTIVE` restores an archived card |
+| `tea-alias` | Alias |
+| `tea-parent` or a `hier-` relation | Parent card (`parent_id`) |
+| `tea-parent-label` | Label on the parent link |
+| `tea-lifecycle-<phase>` | Lifecycle dates |
+| `tea-attr-<key>` | Card fields, typed according to the metamodel |
+| `tea-tag` | Tags (by name, case-insensitive) |
+| `tea-stakeholder` | Stakeholders (by e-mail address) |
+| relation id `rel-<uuid>` | Existing relation with that id → update |
+| `xsi:type` + card types of source and target | Relation type (via `archimate_relationship` and `archimate_inverse`) |
+| `<name>` of the relation | Description of the relation |
+| `tea-rel-attr-<key>`, `tea-rel-lifecycle-<phase>` | Fields and lifecycle of the relation |
+
+**Not used by the import:** `tea-relation-type` (the relation type follows from
+`xsi:type` and the card types — the limitation is R-03), `tea-export-version`
+(R-10), `<views>` (views and diagrams are ignored, see the V-items in the import
+backlog), and the
+`type` of the `propertyDefinitions`.
+
+### Absent does not always mean "empty"
+
+Only a **properties export** (an element with `tea-card-type`) carries all values.
+There, a missing `tea-alias`, `tea-status`, `tea-tag`, `tea-stakeholder`,
+`tea-parent` or `<documentation>` means "empty in Turbo EA" and is cleared. In a
+**plain export or a file from another tool** what is missing means "the file does
+not say": the existing value stays. An empty element
+`<documentation></documentation>` always clears the description.
+
+Not cleared: **card fields** (`tea-attr-*`) you remove from the file, and removing
+*all* tags or *all* stakeholders (the property is then absent and the existing set
+stays). To empty a field: do it in Turbo EA. To clear all tags or stakeholders:
+leave one empty value (`<property propertyDefinitionRef="tea-tag"><value></value></property>`).
+
+### Note on a round-trip through Archi
+
+Archi rewrites all property definitions on export to its own identifiers
+(`propid-1`, `propid-2`, …) and puts the original name in `<name>` of the
+definition. The import looks at `propertyDefinitionRef` and expects exactly
+`tea-card-type`, `tea-attr-…` and so on there. A file that **Archi re-exported**
+therefore no longer has those identifiers:
+
+- the element ids (`id-<uuid>`, `rel-<uuid>`) and names are kept — existing cards
+  are still found and shown as "unchanged" or "changed" on name/description;
+- the `tea-*` properties are **not** recognised: changes in card fields, status,
+  alias, tags, stakeholders, lifecycle and parent are lost that way, and the file
+  is treated as an ordinary (non-properties) file.
+
+Known gap, with a plan: **R-01** (resolve properties by the definition name),
+**R-02** (keep properties Turbo EA does not know), **R-03** (relation type from
+`tea-relation-type`), **R-04** (tell the user why nothing was recognised),
+**R-06** (report the keys of what was kept), and on the export side **E-01**
+(write the key in `<name>` of the definition) and **E-02** (unique definition
+names).
+
+To round-trip fields today, edit the XML file directly (or use a tool that leaves
+`propertyDefinitionRef` alone) and keep the `propertyDefinitionRef` values equal
+to the keys above.
+
+---
+
+## 4. Importing an external ArchiMate® model
+
+A file from Archi, BiZZdesign or another tool has no `id-<uuid>` and no `tea-*`
+properties. The import then uses the **ArchiMate® mapping of your metamodel**.
+
+### Elements
+
+- `xsi:type` (e.g. `ApplicationComponent`) → card type via `archimate_element` of
+  the card type or of a subtype.
+- Exactly one card type without subtype → that card type.
+- Only subtypes of one card type → the subtype whose key (camel case) equals the
+  element type (`ValueStream` → `BusinessContext / valueStream`), otherwise the
+  one subtype whose key is a suffix of the element type (`TechnologyService` →
+  `ITComponent / service`).
+- Otherwise → **conflict**. In this metamodel that is `BusinessActor` (Organization
+  or Provider) and `Grouping` (Platform or TechCategory). Choosing the card type
+  in the preview is a wish — **R-09**.
+- An element without a card type gets no relations either: relations around it
+  become conflicts.
+- A **new** element with the same name as an existing card of the same type at the
+  same level is a conflict (Turbo EA refuses duplicate names at one level). Put it
+  under another parent or rename it.
+- Existing **archived** cards are not found by the current preview (R-07).
+- All new cards get a new uuid; the import remembers which identifier belongs to
+  it, so relations and parent links in the same file match.
+
+### Relations
+
+- The relation type follows from `xsi:type` + the card types of source and target:
+  a relation type with the same `archimate_relationship` whose
+  `source_type_key`/`target_type_key` match. With `archimate_inverse` the
+  ArchiMate® direction is opposite to the Turbo EA direction.
+- If **several** relation types match (e.g. `Triggering` between two
+  BusinessProcesses: `relProcessSuccessor` or `relProcessCalls`), the preview shows
+  a *choose relation type* dropdown; the value applies to preview and apply.
+- If **no** relation type matches → conflict with the note *No Turbo EA relation
+  type for … between … and …*. For example an `Influence` from an Application to
+  an Outcome, or a relation whose stored direction does not fit the relation type.
+- Relations with an unknown endpoint or a conflict endpoint are conflicts.
+
+### Identifiers
+
+- An element without `id-<uuid>` and without `prop-turboea-card` is always **new**
+  — even when a card with that name exists in Turbo EA. Name+type matching is not
+  done; the duplicate-name check above only catches equal names at the same level.
+- A relation without `rel-<uuid>` is new and written via `upsert_relation`.
+
+### What the import does not do
+
+- No deletions: cards and relations not in the file stay.
+- No change to the metamodel.
+- No import of views/diagrams (`<views>` is skipped).
+- No validation of select values and stakeholder roles against the metamodel
+  (R-08).
+- No use of `tea-export-version` (R-10).
+
+---
+
+## 5. What you can edit in an external tool, and the domain values
+
+In a **properties export** you can change the following in an external tool or in
+the XML text. Leave the identifier (`id-<uuid>`, `rel-<uuid>`) and the
+`propertyDefinitionRef` keys alone: another tool may renumber the identifiers
+(see § 3, R-01/E-01).
+
+### 5.1 Element level (standard ArchiMate® fields)
+
+| Field | Editable? | Note |
+|---|---|---|
+| `identifier` | no | `id-<uuid>` decides which card is updated. Changing it makes a new card. |
+| `xsi:type` | with care | Decides the card type when `tea-card-type` is absent. With `tea-card-type` the property wins. |
+| `<name>` | yes | Becomes the card name. Empty is not allowed on a new card. |
+| `<documentation>` | yes | Becomes the description. Omitting it clears the description in a properties export. |
+| `<properties>` / `<property>` | yes, see 5.2 | Order: `<properties>` comes after `<name>` and `<documentation>`. |
+
+### 5.2 Properties of an element
+
+| Property | Editable | Value / domain | When absent (properties export) |
+|---|---|---|---|
+| `tea-card-type` | yes | Card type key from the metamodel: `Objective`, `Platform`, `Initiative`, `Organization`, `BusinessCapability`, `BusinessContext`, `BusinessProcess`, `Application`, `Interface`, `DataObject`, `ITComponent`, `TechCategory`, `Provider`, `coa`, `out` | Falls back to the ArchiMate® mapping of `xsi:type` |
+| `tea-subtype` | yes | Subtype key of that card type (appendix A and B) | No subtype |
+| `tea-status` | yes | Only `ACTIVE` or `ARCHIVED` (upper case; any other value is ignored) | Active |
+| `tea-alias` | yes | Free text | Empty |
+| `tea-parent` | yes | Uuid of the parent card (existing, or an element in the same file with `id-<uuid>`) | No parent (card at top level) |
+| `tea-parent-label` | yes | Free text | Empty |
+| `tea-lifecycle-plan` etc. | yes | `YYYY-MM-DD`; phases `plan`, `phaseIn`, `active`, `phaseOut`, `endOfLife` | No date |
+| `tea-attr-<field key>` | yes | See § 5.4 and appendix B | No change (not cleared) |
+| `tea-tag` | yes | Tag name as in Turbo EA (case-insensitive); unknown names → warning, not set | Tags unchanged |
+| `tea-stakeholder` | yes | `<e-mail>=<role>`, e.g. `alice@example.org=owner`; e-mail must belong to an existing user (inactive too); the role must be one the card type defines (else refused at apply, R-08) | Stakeholders unchanged |
+| `prop-turboea-card` | no | Used when `id-<uuid>` is absent | — |
+
+### 5.3 Properties of a relation
+
+| Property | Editable | Value / domain |
+|---|---|---|
+| `identifier` | no | `rel-<uuid>` → update the existing relation |
+| `xsi:type` | yes | ArchiMate® relationship type; determines the Turbo EA relation type (appendix D) |
+| `source`, `target` | yes | Element identifiers, in ArchiMate® direction |
+| `<name>` | yes | Description of the relation |
+| `tea-rel-attr-<field key>` | yes | See appendix C |
+| `tea-rel-lifecycle-<phase>` | yes | `YYYY-MM-DD`, same phases as cards |
+| `tea-relation-type` | no | Not used by the import (R-03) |
+
+### 5.4 Types and domain values of card fields
+
+The import types a `tea-attr-<key>` by the field type in the metamodel:
+
+| Field type | Notation in the XML file | Note |
+|---|---|---|
+| `text`, `url` | free text | |
+| `single_select` | the **option key** (e.g. `high`, `cloudSaaS`) | The import does not check the value (R-08); use the exact key from appendix B |
+| `multiple_select` | several `<value>` elements in one `<property>` | |
+| `number`, `percentage` | number with a dot as decimal separator, e.g. `12` or `4.5` | `percentage` without a `%` sign |
+| `cost` | number with a dot as decimal separator, no currency symbol | |
+| `boolean` | `true` or `false` | `yes` and `1` also count as `true`; **any other value becomes `false`** |
+| `date` | `YYYY-MM-DD` | |
+
+A value outside the domain is not stopped by the preview; the error (or its
+effect) only shows in the result per row after apply.
+
+**Lifecycle** is not a card field but its own set: `tea-lifecycle-plan`,
+`tea-lifecycle-phaseIn`, `tea-lifecycle-active`, `tea-lifecycle-phaseOut`,
+`tea-lifecycle-endOfLife`.
+
+---
+
+## 6. Points of attention and limitations (summary)
+
+- **Relation type on import** comes from `xsi:type` + card types, not from
+  `tea-relation-type` (R-03). A relation the export wrote as `Association`
+  (because the ArchiMate® matrix does not allow the original type between those
+  element types) is no longer recognisable as the original type on import: it
+  becomes a conflict or a different relation type. One relation in the test file
+  (Influence, Application → Outcome, relation type `outToApplication` with inverse
+  storage) became a conflict on the round-trip.
+- **Archi rewrites `propertyDefinitionRef`** to `propid-N`; after that `tea-*`
+  properties are no longer recognised (see § 3, R-01, E-01).
+- **Not cleared**: card fields you remove, and clearing all tags or all
+  stakeholders.
+- **Select values** are not validated; write the option key exactly (R-08).
+- **Booleans**: anything not `true`, `yes` or `1` (case-insensitive) becomes
+  `false`.
+- **Status** is case-sensitive: `ACTIVE` or `ARCHIVED`.
+- **Archived cards** are invisible to the current preview (R-07).
+- **No deletions**, no metamodel change, no import of views (the V-items in the
+  import backlog).
+- **Order in the XML file** (XSD): inside `<model>`: `name`, `documentation`,
+  `properties`, `metadata`, `elements`, `relationships`, `organizations`,
+  `propertyDefinitions`, `views`. Inside an element: `name`, `documentation`,
+  `properties`. Inside `<diagrams>` at least one `<view>` must be present.
+- **Permissions**: the import requires `ext.local-jgelauff--archimate-import.import`;
+  the export `ext.local-jgelauff--archimate-export.export`. An import over 500
+  write operations is split over several audit batches.
+- The card fields and domain values in appendix B come from the metamodel of the
+  instance this document is based on (ea.gelauff.net, 69 cards, 15 card types, 49
+  relation types). Another instance may differ; the import always uses the
+  metamodel of the instance you import into.
+
+### Example of an element with properties
+
+```xml
+<element identifier="id-3f2a9c1e-5b7d-4e0a-9a1c-2b6d8e4f0a11" xsi:type="ApplicationComponent">
+  <name>Open Inwoner Portaal</name>
+  <documentation>Portaal voor inwoners.</documentation>
+  <properties>
+    <property propertyDefinitionRef="prop-turboea-card"><value>https://ea.example/cards/3f2a9c1e-5b7d-4e0a-9a1c-2b6d8e4f0a11</value></property>
+    <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+    <property propertyDefinitionRef="tea-subtype"><value>businessApplication</value></property>
+    <property propertyDefinitionRef="tea-status"><value>ACTIVE</value></property>
+    <property propertyDefinitionRef="tea-attr-hostingType"><value>cloudSaaS</value></property>
+    <property propertyDefinitionRef="tea-attr-hasAiFeatures"><value>false</value></property>
+    <property propertyDefinitionRef="tea-attr-businessCriticality"><value>businessCritical</value></property>
+    <property propertyDefinitionRef="tea-tag"><value>Kern</value><value>Legacy</value></property>
+    <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+  </properties>
+</element>
+```
+
+---
+
+## Appendix A — ArchiMate® element → card type (metamodel ea.gelauff.net)
+
+| ArchiMate® element | Card type / subtype | Note |
+|---|---|---|
+| ApplicationComponent | Application | |
+| ApplicationInterface | Interface | |
+| Artifact | ITComponent / aiModel | |
+| BusinessActor | **conflict** | Organization or Provider — ambiguous (R-09) |
+| BusinessFunction | BusinessContext | |
+| BusinessObject | BusinessContext / Businessobject | |
+| BusinessProcess | BusinessProcess | |
+| Capability | BusinessCapability | |
+| CourseOfAction | coa | |
+| DataObject | DataObject | |
+| Device | ITComponent / hardware | |
+| Goal | Objective | |
+| Grouping | **conflict** | Platform or TechCategory — ambiguous (R-09) |
+| Location | Organization / region | |
+| Node | ITComponent | |
+| Outcome | out | |
+| Product | BusinessContext / businessProduct | |
+| SystemSoftware | ITComponent / software | |
+| TechnologyService | ITComponent / service | |
+| ValueStream | BusinessContext / valueStream | |
+| WorkPackage | Initiative | |
+
+---
+
+## Appendix B — Card fields per card type (domain values)
+
+`tea-attr-<key>` — label (type) — options. Fields marked **(derived)** are not
+exported or imported.
+
+### Objective
+- `tea-attr-objectiveType` — Objective Type (single_select) — `strategic`, `tactical`, `operational`
+- `tea-attr-targetDate` — Target Date (date)
+- `tea-attr-progress` — Progress (%) (number)
+
+### Platform
+Subtypes: `digital`, `technical`
+- `tea-attr-platformType` — Platform Type (single_select) — `digital`, `technical`
+
+### Initiative
+Subtypes: `idea`, `program`, `project`, `epic`
+- `tea-attr-initiativeStatus` — Status (single_select) — `onTrack`, `atRisk`, `offTrack`, `onHold`, `completed`
+- `tea-attr-businessValue` — Business Value (single_select) — `high`, `medium`, `low`
+- `tea-attr-effort` — Effort (single_select) — `high`, `medium`, `low`
+- `tea-attr-costBudget` — Budget (cost)
+- `tea-attr-costActual` — Actual Cost (cost)
+- `tea-attr-startDate` — Start Date (date)
+- `tea-attr-endDate` — End Date (date)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
+
+### Organization
+Subtypes: `businessUnit`, `region` (→ Location), `legalEntity`, `team`, `customer`
+- `tea-attr-headCount` — Head Count (number)
+- `tea-attr-location` — Location (text)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### BusinessCapability
+- `tea-attr-isCoreCapability` — Core Capability (boolean)
+- `tea-attr-strategicImportance` — Strategic Importance (single_select) — `low`, `medium`, `high`, `critical`
+- `tea-attr-maturity` — Capability Maturity (single_select) — `initial`, `managed`, `defined`, `measured`, `optimized`
+- ~~`tea-attr-capabilityLevel`~~ — Capability Level (derived)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### BusinessContext
+Subtypes: `process` (→ BusinessProcess), `valueStream` (→ ValueStream), `customerJourney` (→ ValueStream), `businessProduct` (→ Product), `esgCapability` (→ Capability), `Businessobject` (→ BusinessObject)
+- `tea-attr-maturity` — Maturity (single_select) — `initial`, `defined`, `managed`, `optimized`
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### BusinessProcess
+Subtypes: `category`, `group`, `process`, `variant`
+- `tea-attr-processType` — Process Type (single_select) — `core`, `support`, `management`
+- `tea-attr-maturity` — Maturity (CMMI) (single_select) — `initial`, `managed`, `defined`, `measured`, `optimized`
+- `tea-attr-automationLevel` — Automation Level (single_select) — `manual`, `partiallyAutomated`, `fullyAutomated`
+- `tea-attr-riskLevel` — Risk Level (single_select) — `low`, `medium`, `high`, `critical`
+- `tea-attr-frequency` — Execution Frequency (single_select) — `adHoc`, `daily`, `weekly`, `monthly`, `quarterly`, `yearly`, `continuous`
+- `tea-attr-documentationUrl` — Process Documentation URL (url)
+- `tea-attr-regulatoryRelevance` — Regulatory Relevance (boolean)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### Application
+Subtypes: `businessApplication`, `microservice`, `aiAgent`, `deployment`
+- `tea-attr-hostingType` — Hosting Type (single_select) — `onPremise`, `cloudSaaS`, `cloudPaaS`, `cloudIaaS`, `hybrid`
+- `tea-attr-commercialApplication` — Commercial Application (boolean)
+- `tea-attr-hasAiFeatures` — Has AI Features (boolean)
+- `tea-attr-businessCriticality` — Business Criticality (single_select) — `missionCritical`, `businessCritical`, `businessOperational`, `administrativeService`
+- `tea-attr-functionalSuitability` — Functional Suitability (single_select) — `perfect`, `appropriate`, `insufficient`, `unreasonable`
+- `tea-attr-technicalSuitability` — Technical Suitability (single_select) — `fullyAppropriate`, `adequate`, `unreasonable`, `inappropriate`
+- `tea-attr-timeModel` — TIME Model (single_select) — `tolerate`, `invest`, `migrate`, `eliminate`
+- `tea-attr-costTotalAnnual` — Total Annual Cost (cost)
+- `tea-attr-numberOfUsers` — Number of Users (number)
+- `tea-attr-productName` — Product Name (text)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### Interface
+Subtypes: `logicalInterface`, `api`, `mcpServer`
+- `tea-attr-frequency` — Frequency (single_select) — `realTime`, `daily`, `weekly`, `monthly`, `onDemand`, `batch`
+- `tea-attr-dataFormat` — Data Format (text)
+- `tea-attr-protocol` — Protocol (text)
+
+### DataObject
+- `tea-attr-dataSensitivity` — Data Sensitivity (single_select) — `public`, `internal`, `confidential`, `restricted`
+- `tea-attr-dataOwner` — Data Owner (text)
+- `tea-attr-isPersonalData` — Contains Personal Data (boolean)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### ITComponent
+Subtypes: `software` (→ SystemSoftware), `hardware` (→ Device), `saas` (→ TechnologyService), `paas` (→ TechnologyService), `iaas`, `service` (→ TechnologyService), `aiModel` (→ Artifact)
+- `tea-attr-technicalSuitability` — Technical Suitability (single_select) — `fullyAppropriate`, `adequate`, `unreasonable`, `inappropriate`
+- `tea-attr-resourceClassification` — Resource Classification (single_select) — `standard`, `phaseIn`, `tolerated`, `phaseOut`, `declined`
+- `tea-attr-version` — Version (text)
+- `tea-attr-hasAiFeatures` — Has AI Features (boolean)
+- `tea-attr-costTotalAnnual` — Total Annual Cost (cost)
+- `tea-attr-licenseType` — License Type (text)
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### TechCategory
+- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+
+### Provider
+- `tea-attr-providerType` — Provider Type (single_select) — `vendor`, `partner`, `internalProvider`
+- `tea-attr-website` — Website (text)
+- `tea-attr-contractEnd` — Contract End Date (date)
+
+### coa, out
+No card fields. `coa` = CourseOfAction, `out` = Outcome.
+
+---
+
+## Appendix C — Relation types with own fields
+
+| Relation type | Source → target | ArchiMate® | Own fields (`tea-rel-attr-<key>`) |
+|---|---|---|---|
+| `relOrgToApp` | Organization → Application | Serving (inverse) | `usageType` (single_select): `owner`, `user`, `stakeholder` |
+| `relAppToBC` | Application → BusinessCapability | Realization | `supportType` (single_select): `leading`, `supporting`, `noSupport` |
+| `relAppToInterface` | Application → Interface | Flow | `flowDirection` (single_select): `bidirectional`, `forward`, `reverse` |
+| `relAppToDataObj` | Application → DataObject | Access | `crudCreate`, `crudRead`, `crudUpdate`, `crudDelete` (boolean) |
+| `relAppToITC` | Application → ITComponent | Serving (inverse) | `costTotalAnnual` (cost) |
+| `relProcessToBC` | BusinessProcess → BusinessCapability | Realization | `supportType` (single_select): `leading`, `supporting`, `noSupport` |
+| `relProcessToApp` | BusinessProcess → Application | Serving (inverse) | `usageType` (single_select): `creates`, `reads`, `updates`, `deletes`, `orchestrates` |
+| `relProcessToDataObj` | BusinessProcess → DataObject | Access | `crudCreate`, `crudRead`, `crudUpdate`, `crudDelete` (boolean) |
+
+---
+
+## Appendix D — Relation types and their ArchiMate® relationship
+
+On import, `xsi:type` together with the card types of source and target determines
+the relation type. "(inverse)" means `archimate_inverse`: the ArchiMate® direction
+is opposite to the direction below.
+
+| Relation type | Source → target | ArchiMate® relationship |
+|---|---|---|
+| relObjectiveToBC | Objective → BusinessCapability | Realization (inverse) |
+| relPlatformToObjective | Platform → Objective | Influence |
+| relPlatformToApp | Platform → Application | Aggregation |
+| relPlatformToITC | Platform → ITComponent | Aggregation |
+| relInitiativeToObjective | Initiative → Objective | Realization |
+| relInitiativeToPlatform | Initiative → Platform | Association |
+| relInitiativeToBC | Initiative → BusinessCapability | Realization |
+| relInitiativeToApp | Initiative → Application | Association |
+| relInitiativeToInterface | Initiative → Interface | Association |
+| relInitiativeToDataObj | Initiative → DataObject | Association |
+| relInitiativeToITC | Initiative → ITComponent | Association |
+| relOrgToObjective | Organization → Objective | Association |
+| relOrgToInitiative | Organization → Initiative | Assignment |
+| relOrgToBizCtx | Organization → BusinessContext | Assignment |
+| relOrgToApp | Organization → Application | Serving (inverse) |
+| relOrgToITC | Organization → ITComponent | Association |
+| relAppToBC | Application → BusinessCapability | Realization |
+| relAppToBizCtx | Application → BusinessContext | Serving |
+| relAppToInterface | Application → Interface | Flow |
+| relAppToDataObj | Application → DataObject | Access |
+| relAppToITC | Application → ITComponent | Serving (inverse) |
+| relITCToTechCat | ITComponent → TechCategory | Aggregation (inverse) |
+| relITCToPlatform | ITComponent → Platform | Realization |
+| relInterfaceToDataObj | Interface → DataObject | Access |
+| relInterfaceToITC | Interface → ITComponent | Serving (inverse) |
+| relProviderToInitiative | Provider → Initiative | Association |
+| relProviderToApp | Provider → Application | Association |
+| relProviderToITC | Provider → ITComponent | Association |
+| relBizCtxToBC | BusinessContext → BusinessCapability | Association |
+| relProcessToBC | BusinessProcess → BusinessCapability | Realization |
+| relProcessToApp | BusinessProcess → Application | Serving (inverse) |
+| relProcessToDataObj | BusinessProcess → DataObject | Access |
+| relProcessToITC | BusinessProcess → ITComponent | Serving (inverse) |
+| relProcessDependency | BusinessProcess → BusinessProcess | Serving (inverse) |
+| relProcessToOrg | BusinessProcess → Organization | Assignment (inverse) |
+| relProcessToInitiative | BusinessProcess → Initiative | Association |
+| relProcessToObjective | BusinessProcess → Objective | Influence |
+| relProcessToBizCtx | BusinessProcess → BusinessContext | Realization |
+| relAppSuccessor | Application → Application | Triggering (inverse) |
+| relITCSuccessor | ITComponent → ITComponent | Triggering (inverse) |
+| relInitiativeSuccessor | Initiative → Initiative | Triggering (inverse) |
+| relPlatformSuccessor | Platform → Platform | Triggering (inverse) |
+| relProcessSuccessor | BusinessProcess → BusinessProcess | Triggering (inverse) |
+| relInterfaceSuccessor | Interface → Interface | Triggering (inverse) |
+| relDataObjectSuccessor | DataObject → DataObject | Triggering (inverse) |
+| relProcessCalls | BusinessProcess → BusinessProcess | Triggering |
+| coaToObjective | coa → Objective | Realization |
+| coaToout | coa → out | Realization |
+| outToApplication | out → Application | Influence |
