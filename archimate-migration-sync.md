@@ -358,6 +358,8 @@ effect) only shows in the result per row after apply.
 - **Booleans**: anything not `true`, `yes` or `1` (case-insensitive) becomes
   `false`.
 - **Status** is case-sensitive: `ACTIVE` or `ARCHIVED`.
+- **The pages do not link to this manual or the README yet, and the options
+  have no info icons** (export E-10, import R-12).
 - **Archived cards** are invisible to the current preview (R-07).
 - **No deletions**, no metamodel change, no import of views (the V-items in the
   import backlog).
