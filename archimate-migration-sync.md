@@ -1,6 +1,9 @@
 # ArchiMate® exports, round-trips and imports
 
 **Applies to:** ArchiMate® Export 0.8.3 and ArchiMate® Import 0.2.2 on a Turbo EA instance.
+**Metamodel:** Turbo EA's default (standard) metamodel: 13 card types, 46 relation
+types. Appendices A–D describe that default; a customised instance may differ —
+the import always uses the metamodel of the instance you import into (see § 6).
 **File format:** ArchiMate® Model Exchange File Format 3.x (XML, namespace
 `http://www.opengroup.org/xsd/archimate/3.0/`).
 
@@ -212,8 +215,10 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
   element type (`ValueStream` → `BusinessContext / valueStream`), otherwise the
   one subtype whose key is a suffix of the element type (`TechnologyService` →
   `ITComponent / service`).
-- Otherwise → **conflict**. In this metamodel that is `BusinessActor` (Organization
-  or Provider) and `Grouping` (Platform or TechCategory). Choosing the card type
+- Otherwise → **conflict**. In the Turbo EA default metamodel that is
+  `BusinessActor` (Organization or Provider) and `Grouping` (Platform or
+  TechCategory); an element type the default metamodel does not map at all (for
+  example `CourseOfAction`, `Outcome`, `BusinessObject`) is a conflict too. Choosing the card type
   in the preview is a wish — **R-09**.
 - An element without a card type gets no relations either: relations around it
   become conflicts.
@@ -277,7 +282,7 @@ the XML text. Leave the identifier (`id-<uuid>`, `rel-<uuid>`) and the
 
 | Property | Editable | Value / domain | When absent (properties export) |
 |---|---|---|---|
-| `tea-card-type` | yes | Card type key from the metamodel: `Objective`, `Platform`, `Initiative`, `Organization`, `BusinessCapability`, `BusinessContext`, `BusinessProcess`, `Application`, `Interface`, `DataObject`, `ITComponent`, `TechCategory`, `Provider`, `coa`, `out` | Falls back to the ArchiMate® mapping of `xsi:type` |
+| `tea-card-type` | yes | Card type key from the metamodel: `Objective`, `Platform`, `Initiative`, `Organization`, `BusinessCapability`, `BusinessContext`, `BusinessProcess`, `Application`, `Interface`, `DataObject`, `ITComponent`, `TechCategory`, `Provider` | Falls back to the ArchiMate® mapping of `xsi:type` |
 | `tea-subtype` | yes | Subtype key of that card type (appendix A and B) | No subtype |
 | `tea-status` | yes | Only `ACTIVE` or `ARCHIVED` (upper case; any other value is ignored) | Active |
 | `tea-alias` | yes | Free text | Empty |
@@ -351,10 +356,10 @@ effect) only shows in the result per row after apply.
 - **Permissions**: the import requires `ext.local-jgelauff--archimate-import.import`;
   the export `ext.local-jgelauff--archimate-export.export`. An import over 500
   write operations is split over several audit batches.
-- The card fields and domain values in appendix B come from the metamodel of the
-  instance this document is based on (ea.gelauff.net, 69 cards, 15 card types, 49
-  relation types). Another instance may differ; the import always uses the
-  metamodel of the instance you import into.
+- The card fields and domain values in appendix B come from the Turbo EA default
+  (standard) metamodel: 13 card types, 46 relation types. A customised instance
+  may differ; the import always uses the metamodel of the instance you import
+  into.
 
 ### Example of an element with properties
 
@@ -378,38 +383,38 @@ effect) only shows in the result per row after apply.
 
 ---
 
-## Appendix A — ArchiMate® element → card type (metamodel ea.gelauff.net)
+## Appendix A — ArchiMate® element → card type (Turbo EA default metamodel)
 
 | ArchiMate® element | Card type / subtype | Note |
 |---|---|---|
 | ApplicationComponent | Application | |
 | ApplicationInterface | Interface | |
 | Artifact | ITComponent / aiModel | |
-| BusinessActor | **conflict** | Organization or Provider — ambiguous (R-09) |
+| BusinessActor | **conflict** | Organization / Provider — ambiguous; choose in the preview (R-09) |
 | BusinessFunction | BusinessContext | |
-| BusinessObject | BusinessContext / Businessobject | |
 | BusinessProcess | BusinessProcess | |
 | Capability | BusinessCapability | |
-| CourseOfAction | coa | |
 | DataObject | DataObject | |
 | Device | ITComponent / hardware | |
 | Goal | Objective | |
-| Grouping | **conflict** | Platform or TechCategory — ambiguous (R-09) |
+| Grouping | **conflict** | Platform / TechCategory — ambiguous; choose in the preview (R-09) |
 | Location | Organization / region | |
 | Node | ITComponent | |
-| Outcome | out | |
 | Product | BusinessContext / businessProduct | |
 | SystemSoftware | ITComponent / software | |
 | TechnologyService | ITComponent / service | |
 | ValueStream | BusinessContext / valueStream | |
 | WorkPackage | Initiative | |
+| BusinessObject | **conflict** | not mapped in the Turbo EA default metamodel |
+| CourseOfAction | **conflict** | not mapped in the Turbo EA default metamodel |
+| Outcome | **conflict** | not mapped in the Turbo EA default metamodel |
 
 ---
 
-## Appendix B — Card fields per card type (domain values)
+## Appendix B — Card fields per card type (Turbo EA default metamodel, domain values)
 
-`tea-attr-<key>` — label (type) — options. Fields marked **(derived)** are not
-exported or imported.
+`tea-attr-<key>` — label (type) — options. Fields marked **(derived)** are
+read-only and not exported or imported.
 
 ### Objective
 - `tea-attr-objectiveType` — Objective Type (single_select) — `strategic`, `tactical`, `operational`
@@ -417,54 +422,55 @@ exported or imported.
 - `tea-attr-progress` — Progress (%) (number)
 
 ### Platform
-Subtypes: `digital`, `technical`
+Subtypes: digital, technical
 - `tea-attr-platformType` — Platform Type (single_select) — `digital`, `technical`
 
 ### Initiative
-Subtypes: `idea`, `program`, `project`, `epic`
+Subtypes: idea, program, project, epic
 - `tea-attr-initiativeStatus` — Status (single_select) — `onTrack`, `atRisk`, `offTrack`, `onHold`, `completed`
 - `tea-attr-businessValue` — Business Value (single_select) — `high`, `medium`, `low`
 - `tea-attr-effort` — Effort (single_select) — `high`, `medium`, `low`
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 - `tea-attr-costBudget` — Budget (cost)
 - `tea-attr-costActual` — Actual Cost (cost)
 - `tea-attr-startDate` — Start Date (date)
 - `tea-attr-endDate` — End Date (date)
-- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 
 ### Organization
-Subtypes: `businessUnit`, `region` (→ Location), `legalEntity`, `team`, `customer`
+Subtypes: businessUnit, region (→ Location), legalEntity, team, customer
 - `tea-attr-headCount` — Head Count (number)
 - `tea-attr-location` — Location (text)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 
 ### BusinessCapability
+- ~~`tea-attr-capabilityLevel`~~ — Capability Level (derived)
 - `tea-attr-isCoreCapability` — Core Capability (boolean)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 - `tea-attr-strategicImportance` — Strategic Importance (single_select) — `low`, `medium`, `high`, `critical`
 - `tea-attr-maturity` — Capability Maturity (single_select) — `initial`, `managed`, `defined`, `measured`, `optimized`
-- ~~`tea-attr-capabilityLevel`~~ — Capability Level (derived)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
 
 ### BusinessContext
-Subtypes: `process` (→ BusinessProcess), `valueStream` (→ ValueStream), `customerJourney` (→ ValueStream), `businessProduct` (→ Product), `esgCapability` (→ Capability), `Businessobject` (→ BusinessObject)
+Subtypes: process (→ BusinessProcess), valueStream (→ ValueStream), customerJourney (→ ValueStream), businessProduct (→ Product), esgCapability (→ Capability)
 - `tea-attr-maturity` — Maturity (single_select) — `initial`, `defined`, `managed`, `optimized`
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 
 ### BusinessProcess
-Subtypes: `category`, `group`, `process`, `variant`
+Subtypes: category, group, process, variant
 - `tea-attr-processType` — Process Type (single_select) — `core`, `support`, `management`
 - `tea-attr-maturity` — Maturity (CMMI) (single_select) — `initial`, `managed`, `defined`, `measured`, `optimized`
 - `tea-attr-automationLevel` — Automation Level (single_select) — `manual`, `partiallyAutomated`, `fullyAutomated`
 - `tea-attr-riskLevel` — Risk Level (single_select) — `low`, `medium`, `high`, `critical`
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 - `tea-attr-frequency` — Execution Frequency (single_select) — `adHoc`, `daily`, `weekly`, `monthly`, `quarterly`, `yearly`, `continuous`
 - `tea-attr-documentationUrl` — Process Documentation URL (url)
 - `tea-attr-regulatoryRelevance` — Regulatory Relevance (boolean)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
 
 ### Application
-Subtypes: `businessApplication`, `microservice`, `aiAgent`, `deployment`
+Subtypes: businessApplication, microservice, aiAgent, deployment
 - `tea-attr-hostingType` — Hosting Type (single_select) — `onPremise`, `cloudSaaS`, `cloudPaaS`, `cloudIaaS`, `hybrid`
 - `tea-attr-commercialApplication` — Commercial Application (boolean)
 - `tea-attr-hasAiFeatures` — Has AI Features (boolean)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 - `tea-attr-businessCriticality` — Business Criticality (single_select) — `missionCritical`, `businessCritical`, `businessOperational`, `administrativeService`
 - `tea-attr-functionalSuitability` — Functional Suitability (single_select) — `perfect`, `appropriate`, `insufficient`, `unreasonable`
 - `tea-attr-technicalSuitability` — Technical Suitability (single_select) — `fullyAppropriate`, `adequate`, `unreasonable`, `inappropriate`
@@ -472,10 +478,9 @@ Subtypes: `businessApplication`, `microservice`, `aiAgent`, `deployment`
 - `tea-attr-costTotalAnnual` — Total Annual Cost (cost)
 - `tea-attr-numberOfUsers` — Number of Users (number)
 - `tea-attr-productName` — Product Name (text)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
 
 ### Interface
-Subtypes: `logicalInterface`, `api`, `mcpServer`
+Subtypes: logicalInterface, api, mcpServer
 - `tea-attr-frequency` — Frequency (single_select) — `realTime`, `daily`, `weekly`, `monthly`, `onDemand`, `batch`
 - `tea-attr-dataFormat` — Data Format (text)
 - `tea-attr-protocol` — Protocol (text)
@@ -484,47 +489,44 @@ Subtypes: `logicalInterface`, `api`, `mcpServer`
 - `tea-attr-dataSensitivity` — Data Sensitivity (single_select) — `public`, `internal`, `confidential`, `restricted`
 - `tea-attr-dataOwner` — Data Owner (text)
 - `tea-attr-isPersonalData` — Contains Personal Data (boolean)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 
 ### ITComponent
-Subtypes: `software` (→ SystemSoftware), `hardware` (→ Device), `saas` (→ TechnologyService), `paas` (→ TechnologyService), `iaas`, `service` (→ TechnologyService), `aiModel` (→ Artifact)
+Subtypes: software (→ SystemSoftware), hardware (→ Device), saas (→ TechnologyService), paas (→ TechnologyService), iaas, service (→ TechnologyService), aiModel (→ Artifact)
 - `tea-attr-technicalSuitability` — Technical Suitability (single_select) — `fullyAppropriate`, `adequate`, `unreasonable`, `inappropriate`
 - `tea-attr-resourceClassification` — Resource Classification (single_select) — `standard`, `phaseIn`, `tolerated`, `phaseOut`, `declined`
 - `tea-attr-version` — Version (text)
 - `tea-attr-hasAiFeatures` — Has AI Features (boolean)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 - `tea-attr-costTotalAnnual` — Total Annual Cost (cost)
 - `tea-attr-licenseType` — License Type (text)
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
 
 ### TechCategory
-- ~~`tea-attr-hierarchyLevel`~~ — (derived)
+- ~~`tea-attr-hierarchyLevel`~~ — Hierarchy Level (derived)
 
 ### Provider
 - `tea-attr-providerType` — Provider Type (single_select) — `vendor`, `partner`, `internalProvider`
 - `tea-attr-website` — Website (text)
 - `tea-attr-contractEnd` — Contract End Date (date)
 
-### coa, out
-No card fields. `coa` = CourseOfAction, `out` = Outcome.
-
 ---
 
-## Appendix C — Relation types with own fields
+## Appendix C — Relation types with own fields (Turbo EA default metamodel)
 
 | Relation type | Source → target | ArchiMate® | Own fields (`tea-rel-attr-<key>`) |
 |---|---|---|---|
 | `relOrgToApp` | Organization → Application | Serving (inverse) | `usageType` (single_select): `owner`, `user`, `stakeholder` |
 | `relAppToBC` | Application → BusinessCapability | Realization | `supportType` (single_select): `leading`, `supporting`, `noSupport` |
 | `relAppToInterface` | Application → Interface | Flow | `flowDirection` (single_select): `bidirectional`, `forward`, `reverse` |
-| `relAppToDataObj` | Application → DataObject | Access | `crudCreate`, `crudRead`, `crudUpdate`, `crudDelete` (boolean) |
+| `relAppToDataObj` | Application → DataObject | Access | `crudCreate` (boolean); `crudRead` (boolean); `crudUpdate` (boolean); `crudDelete` (boolean) |
 | `relAppToITC` | Application → ITComponent | Serving (inverse) | `costTotalAnnual` (cost) |
 | `relProcessToBC` | BusinessProcess → BusinessCapability | Realization | `supportType` (single_select): `leading`, `supporting`, `noSupport` |
 | `relProcessToApp` | BusinessProcess → Application | Serving (inverse) | `usageType` (single_select): `creates`, `reads`, `updates`, `deletes`, `orchestrates` |
-| `relProcessToDataObj` | BusinessProcess → DataObject | Access | `crudCreate`, `crudRead`, `crudUpdate`, `crudDelete` (boolean) |
+| `relProcessToDataObj` | BusinessProcess → DataObject | Access | `crudCreate` (boolean); `crudRead` (boolean); `crudUpdate` (boolean); `crudDelete` (boolean) |
 
 ---
 
-## Appendix D — Relation types and their ArchiMate® relationship
+## Appendix D — Relation types and their ArchiMate® relationship (Turbo EA default metamodel)
 
 On import, `xsi:type` together with the card types of source and target determines
 the relation type. "(inverse)" means `archimate_inverse`: the ArchiMate® direction
@@ -578,6 +580,3 @@ is opposite to the direction below.
 | relInterfaceSuccessor | Interface → Interface | Triggering (inverse) |
 | relDataObjectSuccessor | DataObject → DataObject | Triggering (inverse) |
 | relProcessCalls | BusinessProcess → BusinessProcess | Triggering |
-| coaToObjective | coa → Objective | Realization |
-| coaToout | coa → out | Realization |
-| outToApplication | out → Application | Influence |
