@@ -8,11 +8,23 @@ the import always uses the metamodel of the instance you import into (see § 6).
 `http://www.opengroup.org/xsd/archimate/3.0/`).
 
 This document is shared by the export and the import extension and lives in both
-repositories under the same name. Where a paragraph describes a limitation that is
-already a backlog item, the item's id is given: **E-xx** refers to
-[`BACKLOG.md`](BACKLOG.md) in the export repository, **R-xx** to the one in the
-import repository. A gap marked with an id is a known gap, not a promise of a
-release date.
+repositories under the same name; edit it in one place and copy it to the other.
+Where a paragraph describes a limitation that is already a backlog item, the
+item's id is given:
+
+- **E-xx** — the backlog of the export extension:
+  [`local-archimate-export/BACKLOG.md`](https://github.com/jgelauff/turbo-ea-archimate-export/blob/main/BACKLOG.md);
+- **R-xx** — the backlog of the import extension:
+  [`local-archimate-import/BACKLOG.md`](https://github.com/jgelauff/turbo-ea-archimate-import/blob/main/BACKLOG.md);
+- **V-xx** — the views items of the import backlog;
+- **E-V2-xx** — the *Version 2 — future ideas* section of the export backlog.
+
+The two absolute links are the same in both copies of this document, so a
+reference never points at the wrong backlog; the relative [`BACKLOG.md`](BACKLOG.md)
+next to this file is the backlog of the repository the copy is in (export or
+import), and the GitHub links above always reach both. A gap marked with an id
+is a known gap, not a promise of a release date. When an item is fixed, update
+this document in the same commit that changes the backlog item.
 
 ---
 
