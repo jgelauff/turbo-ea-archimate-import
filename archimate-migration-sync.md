@@ -116,22 +116,21 @@ see E-08.
 The model itself carries `tea-export-version` (the version of the export
 extension).
 
-### Model metadata, model name and language (0.9.0, E-06/E-07/E-09)
+### Model name, model metadata and language (0.9.0, E-06/E-07/E-09)
 
-- **Model name** — the export page has a *Model name* field (saved as a
-  setting, `GET/POST …/export/settings`). It becomes `<name>` of the model and
-  the download name (`<slug>-<yyyy-mm-dd>.xml`). Empty → *Turbo EA repository*.
-- **Dublin Core metadata** — the checkbox *Include model metadata (Dublin
-  Core)* writes a `<metadata>` block under `<model>` (`<schema>`, 
-  `<schemaversion>1.1</schemaversion>` and the DC elements in the
-  `http://purl.org/dc/elements/1.1/` namespace). Derived: `title` (model name),
-  `creator`, `contributor` (extension + version), `date` (UTC ISO 8601),
-  `identifier`, `source` (Turbo EA origin), `language`, `type`, `format`.
-  Configurable and saved as settings: `subject`, `description`, `publisher`,
-  `coverage`, `relation`, `rights` — shown on the page when the checkbox is on.
-  Empty values are left out.
+- **Model name** — a field of its own on the export page (saved as a setting,
+  `GET/POST …/export/settings`). It becomes `<name>` of the model and the
+  download name (`<slug>-<yyyy-mm-dd>.xml`). Empty → *Turbo EA repository*.
+- **Model metadata** — the checkbox *Include model metadata* writes a
+  `<metadata>` block under `<model>` (`<schema>`, `<schemaversion>1.1</schemaversion>`
+  and the metadata elements in the `http://purl.org/dc/elements/1.1/` namespace).
+  Derived: `title` (model name), `creator`, `contributor` (extension + version),
+  `date` (UTC ISO 8601), `identifier`, `source` (Turbo EA origin), `language`,
+  `type`, `format`. The fields are shown on the page when the checkbox is on and
+  saved as settings: `subject`, `description`, `publisher`, `coverage`,
+  `relation`, `rights`. Empty values are left out.
 - **`xml:lang`** — the language of the instance/user (the UI language) goes on
-  every `<name>`, `<documentation>` and `<value>`, and as `dc:language`.
+  every `<name>`, `<documentation>` and `<value>`, and as `<dc:language>`.
 
 ---
 
@@ -406,7 +405,7 @@ effect) only shows in the result per row after apply.
 - **Order in the XML file** (XSD): inside `<model>`: `name`, `documentation`,
   `properties`, `metadata`, `elements`, `relationships`, `organizations`,
   `propertyDefinitions`, `views`. With metadata on, the DC schema is added to
-  `xsi:schemaLocation` (the XSD wildcard for DC is `processContents="strict"`). Inside an element: `name`, `documentation`,
+  `xsi:schemaLocation` (the metadata wildcard in the XSD is strict). Inside an element: `name`, `documentation`,
   `properties`. Inside `<diagrams>` at least one `<view>` must be present.
 - **Permissions**: the import requires `ext.local-jgelauff--archimate-import.import`;
   the export `ext.local-jgelauff--archimate-export.export`. An import over 500

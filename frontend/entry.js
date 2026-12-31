@@ -6,8 +6,6 @@ const h = React.createElement;
 const KEY = "local-jgelauff--archimate-import";
 const MANUAL_URL =
   "https://github.com/jgelauff/turbo-ea-archimate-import/blob/main/archimate-migration-sync.md";
-const README_URL =
-  "https://github.com/jgelauff/turbo-ea-archimate-import/blob/main/README.md";
 
 function fmtChanges(changes) {
   if (!changes || Object.keys(changes).length === 0) return "";
@@ -523,10 +521,7 @@ function ArchimateImportPage() {
     h(
       mui.Typography,
       { variant: "body2", color: "text.secondary", sx: { mb: 2 } },
-      t("page.docs") + " ",
-      h("a", { href: MANUAL_URL, target: "_blank", rel: "noreferrer" }, t("page.manualLink")),
-      " · ",
-      h("a", { href: README_URL, target: "_blank", rel: "noreferrer" }, t("page.readmeLink"))
+      h("a", { href: MANUAL_URL, target: "_blank", rel: "noreferrer" }, t("page.manualLink"))
     ),
 
     h(
