@@ -27,7 +27,7 @@ function ActionChip({ action, t }) {
   });
 }
 
-function ElementsTable({ rows, selected, onToggle, filter, t }) {
+function ElementsTable({ rows, selected, onToggle, filter, onCardTypeChoice, cardTypeChoices, t }) {
   const shown = rows.filter((r) => filter === "all" || r.action === filter);
   const cols = [
     ["", 40],
@@ -93,7 +93,28 @@ function ElementsTable({ rows, selected, onToggle, filter, t }) {
             h(
               mui.TableCell,
               null,
-              r.card_type ? r.card_type + (r.subtype ? " / " + r.subtype : "") : "—"
+              r.card_type_candidates && r.card_type_candidates.length > 0
+                ? h(
+                    mui.Select,
+                    {
+                      size: "small",
+                      value: cardTypeChoices[r.identifier] || "",
+                      displayEmpty: true,
+                      onChange: (e) => onCardTypeChoice(r.identifier, e.target.value),
+                      sx: { minWidth: 170, fontSize: 13 },
+                    },
+                    h(mui.MenuItem, { value: "" }, "— " + t("page.chooseCardType") + " —"),
+                    r.card_type_candidates.map((c) =>
+                      h(
+                        mui.MenuItem,
+                        { key: c.key, value: c.key },
+                        c.card_type + (c.subtype ? " / " + c.subtype : "")
+                      )
+                    )
+                  )
+                : r.card_type
+                ? r.card_type + (r.subtype ? " / " + r.subtype : "")
+                : "—"
             ),
             h(mui.TableCell, null, h(ActionChip, { action: r.action, t })),
             h(mui.TableCell, { sx: { fontSize: 12 } }, fmtChanges(r.changes)),
@@ -250,6 +271,7 @@ function ArchimateImportPage() {
   const [selEl, setSelEl] = React.useState({});
   const [selRel, setSelRel] = React.useState({});
   const [choices, setChoices] = React.useState({});
+  const [cardTypeChoices, setCardTypeChoices] = React.useState({});
   const [meta, setMeta] = React.useState({ cardTypes: [], relationTypes: [] });
   const [ready, setReady] = React.useState(true);
 
@@ -304,6 +326,7 @@ function ArchimateImportPage() {
         card_types: cardTypes,
         relation_types: relationTypes,
         relation_choices: choices,
+        card_type_choices: cardTypeChoices,
       });
       setPreview(res);
       setTab(0);
@@ -316,6 +339,33 @@ function ArchimateImportPage() {
       for (const r of res.relationships) if (r.action === "create" || r.action === "update") rel[r.identifier] = true;
       setSelEl(el);
       setSelRel(rel);
+    } catch (e) {
+      setError(t("error.preview") + ": " + (e && e.message ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // R-09: pick the card type for an element the metamodel maps to several
+  // candidates (BusinessActor, Grouping): re-run the preview with the choice.
+  const chooseCardType = async (identifier, key) => {
+    const next = { ...cardTypeChoices, [identifier]: key };
+    if (!key) delete next[identifier];
+    setCardTypeChoices(next);
+    if (!fileText) return;
+    setBusy(true);
+    try {
+      const res = await api.post("/ext/" + KEY + "/import/preview", {
+        xml: fileText,
+        card_types: meta.cardTypes,
+        relation_types: meta.relationTypes,
+        relation_choices: choices,
+        card_type_choices: next,
+      });
+      setPreview(res);
+      const el = {};
+      for (const r of res.elements) if (r.action === "create" || r.action === "update") el[r.identifier] = true;
+      setSelEl((prev) => ({ ...prev, ...el }));
     } catch (e) {
       setError(t("error.preview") + ": " + (e && e.message ? e.message : String(e)));
     } finally {
@@ -337,6 +387,7 @@ function ArchimateImportPage() {
         card_types: meta.cardTypes,
         relation_types: meta.relationTypes,
         relation_choices: next,
+        card_type_choices: cardTypeChoices,
       });
       setPreview(res);
       const rel = {};
@@ -362,6 +413,7 @@ function ArchimateImportPage() {
         card_types: cardTypes,
         relation_types: relationTypes,
         relation_choices: choices,
+        card_type_choices: cardTypeChoices,
         element_ids: Object.keys(selEl).filter((k) => selEl[k]),
         relationship_ids: Object.keys(selRel).filter((k) => selRel[k]),
       });
@@ -562,6 +614,45 @@ function ArchimateImportPage() {
           h(mui.Box, { sx: { flex: 1, minWidth: 300 } }, summaryBar(t("page.summary.elements"), preview.summary.elements)),
           h(mui.Box, { sx: { flex: 1, minWidth: 300 } }, summaryBar(t("page.summary.relationships"), preview.summary.relationships))
         ),
+        preview.extra_keys && preview.extra_keys.length > 0 &&
+          h(
+            mui.Alert,
+            { severity: "info", sx: { mb: 2 } },
+            h(mui.Typography, { variant: "subtitle2" }, t("page.extraKeys.title")),
+            h(mui.Typography, { variant: "body2", sx: { mb: 1 } }, t("page.extraKeys.help")),
+            h(
+              mui.Table,
+              { size: "small" },
+              h(
+                mui.TableHead,
+                null,
+                h(
+                  mui.TableRow,
+                  null,
+                  h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.extraKeys.cardType")),
+                  h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.extraKeys.name")),
+                  h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.extraKeys.key")),
+                  h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.extraKeys.count")),
+                  h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.extraKeys.example"))
+                )
+              ),
+              h(
+                mui.TableBody,
+                null,
+                preview.extra_keys.map((e) =>
+                  h(
+                    mui.TableRow,
+                    { key: e.card_type + "|" + e.key },
+                    h(mui.TableCell, null, e.card_type),
+                    h(mui.TableCell, { sx: { fontSize: 12 } }, e.name),
+                    h(mui.TableCell, { sx: { fontFamily: "monospace", fontSize: 12 } }, e.key),
+                    h(mui.TableCell, null, String(e.count)),
+                    h(mui.TableCell, { sx: { fontSize: 12 } }, e.example)
+                  )
+                )
+              )
+            )
+          ),
         h(
           mui.Tabs,
           { value: tab, onChange: (e, v) => setTab(v), sx: { borderBottom: 1, borderColor: "divider", mb: 2 } },
@@ -574,7 +665,15 @@ function ArchimateImportPage() {
             mui.Box,
             null,
             filterBar(preview.elements, setSelEl, filterEl, setFilterEl),
-            h(ElementsTable, { rows: preview.elements, selected: selEl, onToggle: toggle(setSelEl), filter: filterEl, t })
+            h(ElementsTable, {
+              rows: preview.elements,
+              selected: selEl,
+              onToggle: toggle(setSelEl),
+              filter: filterEl,
+              onCardTypeChoice: chooseCardType,
+              cardTypeChoices,
+              t,
+            })
           ),
         tab === 1 &&
           h(

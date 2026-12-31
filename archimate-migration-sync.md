@@ -165,16 +165,25 @@ it.
 | `tea-tag` | Tags (by name, case-insensitive) |
 | `tea-stakeholder` | Stakeholders (by e-mail address) |
 | relation id `rel-<uuid>` | Existing relation with that id → update |
-| `xsi:type` + card types of source and target | Relation type (via `archimate_relationship` and `archimate_inverse`) |
+| `tea-relation-type` | Relation type key, when present and the endpoints fit (wins over `xsi:type`, R-03) |
+| `xsi:type` + card types of source and target | Relation type (via `archimate_relationship` and `archimate_inverse`) when `tea-relation-type` is absent |
 | `<name>` of the relation | Description of the relation |
 | `tea-rel-attr-<key>`, `tea-rel-lifecycle-<phase>` | Fields and lifecycle of the relation |
 
-**Not used by the import:** `tea-relation-type` (the relation type follows from
-`xsi:type` and the card types — the limitation is R-03), `<views>` (views and
-diagrams are ignored, see the V-items in the import backlog), and the
-`type` of the `propertyDefinitions`. `tea-export-version` *is* read since 0.9.0:
-the page shows the export version and warns when the file comes from a newer
-export than the import understands (R-10).
+**Not used by the import:** `<views>` (views and diagrams are ignored, see the
+V-items in the import backlog) and the `type` of the `propertyDefinitions`.
+`tea-export-version` *is* read since 0.9.0: the page shows the export version
+and warns when the file comes from a newer export than the import understands
+(R-10). `tea-relation-type` **is** used since 0.9.0 (R-03): an `Association`
+that the export wrote as a fallback keeps its real relation type on import.
+
+**Unknown properties are kept (R-02, R-02b).** A property that is not one of
+the `tea-*` keys of the export — a field from another tool, a property the
+other tool added, or a `tea-attr-<key>` for a field this metamodel does not
+have — is stored on the card as an attribute with key `ext-<normalised name>`
+(and for a `tea-attr-<key>` the key itself). The preview lists the keys per
+card type with an example card (R-06); adding a field with exactly that key in
+Admin → Metamodel makes the value visible on the card.
 
 **Property keys are resolved since 0.9.0 (R-01).** A `<property>` is matched to
 its key via the `propertyDefinitionRef` → definition `identifier` → `<name>`:
@@ -211,18 +220,18 @@ the definition name:
 - the element ids (`id-<uuid>`, `rel-<uuid>`) and names are kept — existing cards
   are found as "unchanged" or "changed";
 - the `tea-*` properties are recognised by the key token in the definition name,
-  so field, status, alias, tag, stakeholder, lifecycle, parent and (once R-03)
-  relation-type changes survive the trip;
+  so field, status, alias, tag, stakeholder, lifecycle, parent and relation-type
+  changes survive the trip;
 - a **file from 0.6.0–0.8.3 that Archi re-exported** has only the readable label
   in `<name>` (no token) — its properties are not recognised. The page names the
   definitions it saw and asks to export again with 0.9.0 (R-04).
 
-Still open for the round-trip: **R-02** (keep properties Turbo EA does not
-know), **R-03** (relation type from `tea-relation-type`), **R-06** (report the
-keys of what was kept), and on the export side **E-05** (unknown relation
-attributes), **E-06** (model metadata), **E-07** (model name), **E-09**
-(`xml:lang`). E-02 is covered by E-01: every definition name now carries its
-unique key token.
+Properties the other tool added, or that Turbo EA does not know, are kept as an
+`ext-…` attribute (R-02) and listed in the preview (R-06).
+
+Still open for the round-trip: on the export side **E-06** (model metadata),
+**E-07** (model name), **E-09** (`xml:lang`), **E-10** (page links) and the
+views (V-01..V-06); on the import side the views and the UI links (R-12).
 
 ---
 
@@ -243,14 +252,17 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
 - Otherwise → **conflict**. In the Turbo EA default metamodel that is
   `BusinessActor` (Organization or Provider) and `Grouping` (Platform or
   TechCategory); an element type the default metamodel does not map at all (for
-  example `CourseOfAction`, `Outcome`, `BusinessObject`) is a conflict too. Choosing the card type
-  in the preview is a wish — **R-09**.
+  example `CourseOfAction`, `Outcome`, `BusinessObject`) is a conflict too. The
+  preview shows a *choose card type* dropdown for the candidates, the same way
+  it offers relation types (R-09).
 - An element without a card type gets no relations either: relations around it
   become conflicts.
 - A **new** element with the same name as an existing card of the same type at the
   same level is a conflict (Turbo EA refuses duplicate names at one level). Put it
   under another parent or rename it.
-- Existing **archived** cards are not found by the current preview (R-07).
+- **Archived** cards are found too (R-07), and so are relations outside their
+  lifecycle window: an exported `ARCHIVED` card is matched and shown as a
+  status change.
 - All new cards get a new uuid; the import remembers which identifier belongs to
   it, so relations and parent links in the same file match.
 
@@ -266,6 +278,8 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
 - If **no** relation type matches → conflict with the note *No Turbo EA relation
   type for … between … and …*. For example an `Influence` from an Application to
   an Outcome, or a relation whose stored direction does not fit the relation type.
+  When the file carries `tea-relation-type` (a properties export, R-03) that key
+  is used instead, provided the endpoints fit.
 - Relations with an unknown endpoint or a conflict endpoint are conflicts.
 
 ### Identifiers
@@ -280,9 +294,9 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
 - No deletions: cards and relations not in the file stay.
 - No change to the metamodel.
 - No import of views/diagrams (`<views>` is skipped).
-- No validation of select values and stakeholder roles against the metamodel
-  (R-08).
-- No use of `tea-export-version` (R-10).
+- Select values and stakeholder roles are checked against the metamodel in the
+  preview since 0.9.0 (R-08): an unknown option key or role makes the row a
+  conflict with the valid values in the note.
 
 ---
 
@@ -317,7 +331,7 @@ must keep pointing at its own definition.
 | `tea-lifecycle-plan` etc. | yes | `YYYY-MM-DD`; phases `plan`, `phaseIn`, `active`, `phaseOut`, `endOfLife` | No date |
 | `tea-attr-<field key>` | yes | See § 5.4 and appendix B | No change (not cleared) |
 | `tea-tag` | yes | Tag name as in Turbo EA (case-insensitive); unknown names → warning, not set | Tags unchanged |
-| `tea-stakeholder` | yes | `<e-mail>=<role>`, e.g. `alice@example.org=owner`; e-mail must belong to an existing user (inactive too); the role must be one the card type defines (else refused at apply, R-08) | Stakeholders unchanged |
+| `tea-stakeholder` | yes | `<e-mail>=<role>`, e.g. `alice@example.org=responsible`; e-mail must belong to an existing user (inactive too); the role must be one the card type defines (checked in the preview since 0.9.0, R-08) | Stakeholders unchanged |
 | `prop-turboea-card` | no | Used when `id-<uuid>` is absent | — |
 
 ### 5.3 Properties of a relation
@@ -330,7 +344,7 @@ must keep pointing at its own definition.
 | `<name>` | yes | Description of the relation |
 | `tea-rel-attr-<field key>` | yes | See appendix C |
 | `tea-rel-lifecycle-<phase>` | yes | `YYYY-MM-DD`, same phases as cards |
-| `tea-relation-type` | no | Not used by the import (R-03) |
+| `tea-relation-type` | yes | The Turbo EA relation type key; wins over `xsi:type` when the endpoints fit (R-03) |
 
 ### 5.4 Types and domain values of card fields
 
@@ -339,7 +353,7 @@ The import types a `tea-attr-<key>` by the field type in the metamodel:
 | Field type | Notation in the XML file | Note |
 |---|---|---|
 | `text`, `url` | free text | |
-| `single_select` | the **option key** (e.g. `high`, `cloudSaaS`) | The import does not check the value (R-08); use the exact key from appendix B |
+| `single_select` | the **option key** (e.g. `high`, `cloudSaaS`) | Checked in the preview since 0.9.0 (R-08): an unknown key makes the row a conflict; use the exact key from appendix B |
 | `multiple_select` | several `<value>` elements in one `<property>` | |
 | `number`, `percentage` | number with a dot as decimal separator, e.g. `12` or `4.5` | `percentage` without a `%` sign |
 | `cost` | number with a dot as decimal separator, no currency symbol | |
@@ -357,26 +371,26 @@ effect) only shows in the result per row after apply.
 
 ## 6. Points of attention and limitations (summary)
 
-- **Relation type on import** comes from `xsi:type` + card types, not from
-  `tea-relation-type` (R-03). A relation the export wrote as `Association`
-  (because the ArchiMate® matrix does not allow the original type between those
-  element types) is no longer recognisable as the original type on import: it
-  becomes a conflict or a different relation type. One relation in the test file
-  (Influence, Application → Outcome, relation type `outToApplication` with inverse
-  storage) became a conflict on the round-trip.
+- **Relation type on import**: `tea-relation-type` wins when present and the
+  endpoints fit (R-03); otherwise it comes from `xsi:type` + card types. A
+  relation the export wrote as `Association` (because the ArchiMate® matrix
+  does not allow the original type between those element types) is recognised by
+  its `tea-relation-type` on import since 0.9.0.
 - **Archi rewrites `propertyDefinitionRef`** to `propid-N`; the key is then read
   from the `<name>` of the definition (since 0.9.0, see § 3, R-01/E-01). A file
   from 0.6.0–0.8.3 that Archi re-exported has only the label in `<name>` and is
   not recognised; the page says so (R-04).
+- **Unknown properties** are kept on the card as an `ext-…` attribute (R-02) and
+  listed in the preview (R-06).
 - **Not cleared**: card fields you remove, and clearing all tags or all
   stakeholders.
-- **Select values** are not validated; write the option key exactly (R-08).
+- **Select values** and stakeholder roles are checked in the preview since
+  0.9.0 (R-08); write the option key exactly.
 - **Booleans**: anything not `true`, `yes` or `1` (case-insensitive) becomes
   `false`.
 - **Status** is case-sensitive: `ACTIVE` or `ARCHIVED`.
 - **The pages do not link to this manual or the README yet, and the options
   have no info icons** (export E-10, import R-12).
-- **Archived cards** are invisible to the current preview (R-07).
 - **No deletions**, no metamodel change, no import of views (the V-items in the
   import backlog).
 - **Order in the XML file** (XSD): inside `<model>`: `name`, `documentation`,

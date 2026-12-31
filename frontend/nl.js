@@ -36,6 +36,16 @@ export default {
   "page.column.note": "Toelichting",
   "page.column.changes": "Wijzigingen",
   "page.notStarted": "De backend van de extensie is nog niet gestart. Herstart de Turbo EA-backend en laad deze pagina opnieuw.",
+  "page.extraKeys.title": "Eigenschappen die Turbo EA niet kent",
+  "page.extraKeys.help":
+    "Deze eigenschappen worden op de kaart bewaard als extra attribuut (sleutel ext-...). " +
+    "Om de waarde op de kaart te tonen, voeg een veld toe met precies die sleutel in Admin → Metamodel.",
+  "page.extraKeys.cardType": "Kaarttype",
+  "page.extraKeys.name": "Eigenschapsnaam in het bestand",
+  "page.extraKeys.key": "Attribuutsleutel",
+  "page.extraKeys.count": "Kaarten",
+  "page.extraKeys.example": "Voorbeeldkaart",
+  "page.chooseCardType": "kies kaarttype",
   "page.chooseRelation": "kies relatietype",
   "page.column.relation": "Relatietype",
   "page.column.source": "Bron",

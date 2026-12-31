@@ -81,12 +81,15 @@ _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 DERIVED_FIELDS = {"hierarchyLevel", "capabilityLevel"}
 
 # The bracketed key token 0.9.0 writes in a propertyDefinition <name>:
-# "Turbo EA card type [tea-card-type]".
-_KEY_TOKEN_RE = re.compile(r"\[\s*([A-Za-z][A-Za-z0-9_.\-]*)\s*\]")
+# "Turbo EA card type [tea-card-type]". Only a Turbo EA key token counts: the
+# prefix must be followed by "-" (so "team" is not read as "tea").
+_KEY_TOKEN_RE = re.compile(
+    r"\[\s*((?i:tea|prop-turboea)-[A-Za-z0-9_.\-]+)\s*\]"
+)
 # A bare key word anywhere in the name ("Turbo EA attr: tea-attr-hostingType");
 # the prefix is matched case-insensitively, the rest is kept as written.
 _KEY_WORD_RE = re.compile(
-    r"(?<![A-Za-z0-9_.\-])((?i:tea|prop-turboea)[A-Za-z0-9_.\-]*)"
+    r"(?<![A-Za-z0-9_.\-])((?i:tea|prop-turboea)-[A-Za-z0-9_.\-]+)"
 )
 
 
@@ -216,8 +219,10 @@ def _props_of(el: ET.Element, defs: dict[str, str] | None = None) -> dict[str, l
 
     Since 0.9.0 the ref on a <property> is a local id (propid-N); the key is
     the bracketed token in the definition's <name>. ``defs`` maps identifier
-    -> name and is what turns the ref into the key. Without it (and for a
-    file whose ref already is the key) the ref is the key.
+    -> name and is what turns the ref into the key. A property that names no
+    Turbo EA key (a foreign property, R-02) is keyed by the *name* of its
+    definition — the text the other tool wrote — so its meaning is kept; a
+    property whose ref is not a definition at all keeps the raw ref.
     """
     out: dict[str, list[str]] = {}
     for child in el:
@@ -226,10 +231,45 @@ def _props_of(el: ET.Element, defs: dict[str, str] | None = None) -> dict[str, l
         for prop in child:
             if _local(prop.tag) != "property":
                 continue
-            ref = _resolve_prop_key(prop.get("propertyDefinitionRef") or "", defs or {})
+            ref = prop.get("propertyDefinitionRef") or ""
+            key = _resolve_prop_key(ref, defs or {})
+            if key == ref and (defs or {}).get(ref):
+                # no tea key: use the definition name as the foreign key
+                key = defs[ref]
             values = [v.text or "" for v in prop if _local(v.tag) == "value"]
-            out.setdefault(ref, []).extend(values)
+            out.setdefault(key, []).extend(values)
     return out
+
+
+_FOREIGN_PREFIX = "ext-"
+_FOREIGN_KEEP = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def _foreign_key(name: str) -> str:
+    """The card attribute key for a property Turbo EA does not know (R-02/R-02b).
+
+    ``ext-`` + the normalised name: lower case, every character outside
+    a-z0-9_ becomes ``_``, runs collapsed. A key that is already in that
+    form is kept as it is (stable across renames of case or spacing).
+    """
+    raw = (name or "").strip().lower()
+    out: list[str] = []
+    prev_us = False
+    for ch in raw:
+        if ch in _FOREIGN_KEEP:
+            out.append(ch)
+            prev_us = False
+        elif not prev_us:
+            out.append("_")
+            prev_us = True
+    norm = "".join(out).strip("_")
+    if not norm:
+        norm = "property"
+    return _FOREIGN_PREFIX + norm
+
+
+def _is_tea_key(key: str) -> bool:
+    return key.startswith("tea-") or key == "prop-turboea-card"
 
 
 def _key_of_definition(identifier: str, name: str) -> tuple[str | None, str | None]:
@@ -451,6 +491,31 @@ def _field_defs(card_types: list[dict]) -> dict[tuple[str, str], dict]:
     return out
 
 
+def _option_keys(field: dict | None) -> list[str]:
+    """The option keys of a single_select / multiple_select field."""
+    if not field:
+        return []
+    out: list[str] = []
+    for opt in field.get("options") or []:
+        if isinstance(opt, dict) and opt.get("key"):
+            out.append(str(opt["key"]))
+        elif isinstance(opt, str) and opt:
+            out.append(opt)
+    return out
+
+
+def _stakeholder_roles(card_types_by_key: dict[str, dict], ctype: str) -> list[str]:
+    """The stakeholder role keys of a card type (empty when it defines none)."""
+    t = card_types_by_key.get(ctype) or {}
+    out: list[str] = []
+    for role in t.get("stakeholder_roles") or []:
+        if isinstance(role, dict) and role.get("key"):
+            out.append(str(role["key"]))
+        elif isinstance(role, str) and role:
+            out.append(role)
+    return out
+
+
 def _coerce_value(values: list[str], field_type: str | None) -> Any:
     if field_type == "multiple_select":
         return list(values)
@@ -571,6 +636,7 @@ def build_preview(
     users_by_id: dict[str, dict] | None = None,
     existing_stakeholders: dict[str, list[dict]] | None = None,
     relation_choices: dict[str, str] | None = None,
+    card_type_choices: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Everything the preview page shows, computed from the file and the current state.
 
@@ -656,10 +722,39 @@ def build_preview(
         else:
             ctype, subtype, note = _choose_card_type(archi_type, card_types_by_key, index)
             if ctype is None:
-                row["note"] = note
-                elements_out.append(row)
-                by_identifier[identifier] = row
-                continue
+                # R-09: the preview offers the candidates of the metamodel
+                # mapping; the user picks one (card_type_choices), the same
+                # way the relation type offers candidates (B-09).
+                candidates = [
+                    {"card_type": c0, "subtype": s0}
+                    for c0, s0 in index.get(archi_type, [])
+                ]
+                row["card_type_candidates"] = [
+                    {
+                        "key": c0 if not s0 else f"{c0}/{s0}",
+                        "card_type": c0,
+                        "subtype": s0,
+                    }
+                    for c0, s0 in index.get(archi_type, [])
+                ]
+                picked = (card_type_choices or {}).get(identifier, "")
+                if picked:
+                    pick_type, _, pick_sub = picked.partition("/")
+                    chosen = next(
+                        (c for c in candidates
+                         if c["card_type"] == pick_type
+                         and (c["subtype"] or None) == (pick_sub or None)),
+                        None,
+                    )
+                    if chosen is not None:
+                        ctype = chosen["card_type"]
+                        subtype = chosen["subtype"] or None
+                        note = ""
+                if ctype is None:
+                    row["note"] = note
+                    elements_out.append(row)
+                    by_identifier[identifier] = row
+                    continue
             if declared_sub and declared_sub != subtype:
                 subtype = declared_sub
 
@@ -673,14 +768,42 @@ def build_preview(
             if (props.get(P_LIFECYCLE + phase) or [""])[0]
         }
         attributes: dict[str, Any] = {}
+        extra_props: list[dict[str, str]] = []
         for ref, values in props.items():
-            if not ref.startswith(P_ATTR):
+            if ref.startswith(P_ATTR):
+                key = ref[len(P_ATTR):]
+                if key in DERIVED_FIELDS:
+                    continue
+                field = field_defs.get((ctype, key))
+                attributes[key] = _coerce_value(values, (field or {}).get("type"))
+                if field is None:
+                    # R-02: a tea-attr-<key> for a field this metamodel does
+                    # not declare: the value is kept, and reported so an
+                    # admin can add the field (R-06).
+                    extra_props.append(
+                        {"name": ref, "key": key, "value": ", ".join(values)}
+                    )
                 continue
-            key = ref[len(P_ATTR):]
-            if key in DERIVED_FIELDS:
+            # R-02: a property Turbo EA does not know is kept on the card as
+            # an attribute with an ext-... key, so a round-trip does not lose
+            # it. Everything that is not one of the tea-* keys of the export
+            # counts: a foreign tool's property (keyed by the definition name)
+            # or a tea-attr-<key> for a field missing from this metamodel.
+            if _is_tea_key(ref):
+                if ref.startswith(P_ATTR):
+                    pass  # handled above
                 continue
-            field = field_defs.get((ctype, key))
-            attributes[key] = _coerce_value(values, (field or {}).get("type"))
+            key = _foreign_key(ref)
+            if key in attributes:
+                n = 2
+                while f"{key}_{n}" in attributes:
+                    n += 1
+                key = f"{key}_{n}"
+            value: Any = values[0] if len(values) == 1 else list(values)
+            attributes[key] = value
+            extra_props.append(
+                {"name": ref, "key": key, "value": str(value) if not isinstance(value, list) else ", ".join(values)}
+            )
         alias = (props.get(P_ALIAS) or [None])[0]
         alias_known = P_ALIAS in props or props_export
         status = (props.get(P_STATUS) or [None])[0]
@@ -698,6 +821,32 @@ def build_preview(
         parent_known = P_PARENT in props or identifier in parent_links or P_CARD_TYPE in props
         tag_names = [str(v) for v in (props.get(P_TAG) or []) if str(v).strip()]
         stakeholder_lines = [str(v) for v in (props.get(P_STAKEHOLDER) or []) if str(v).strip()]
+        # R-08: a single_select / multiple_select value must be an option key
+        # and a tea-stakeholder role must be one the card type defines; Turbo
+        # EA refuses both at write time (422), so mark the row in the preview
+        # instead of failing row by row at apply.
+        bad_options: list[str] = []
+        for key, value in list(attributes.items()):
+            field = field_defs.get((ctype, key))
+            if not field:
+                continue
+            ftype = str(field.get("type") or "")
+            if ftype not in ("single_select", "multiple_select"):
+                continue
+            allowed = _option_keys(field)
+            if not allowed:
+                continue
+            wanted = value if isinstance(value, list) else [value]
+            unknown = [str(v) for v in wanted if str(v) not in allowed]
+            if unknown:
+                bad_options.append(f"{key}: {'; '.join(unknown)} (geldig: {', '.join(allowed)})")
+        bad_roles: list[str] = []
+        allowed_roles = _stakeholder_roles(card_types_by_key, str(ctype))
+        if allowed_roles and stakeholder_lines:
+            for line in stakeholder_lines:
+                who, _, role = line.partition("=")
+                if role.strip() and role.strip() not in allowed_roles:
+                    bad_roles.append(f"{role.strip()} (geldig: {', '.join(allowed_roles)})")
         # documentation: the export writes it when the card has one, so in a
         # properties export an absent one means "empty"; in a plain export or
         # another tool's file, absent means the file does not say.
@@ -750,6 +899,8 @@ def build_preview(
             "tags": tag_names,
             "stakeholders": stakeholder_lines,
         }
+        if extra_props:
+            row["extra_properties"] = extra_props
         # No parent information in the file: keep whatever the card has.
         row["parent_known"] = parent_known
         if not parent_known:
@@ -813,6 +964,21 @@ def build_preview(
                 changes.pop("status")
             row["changes"] = changes
             row["action"] = "update" if changes else "skip"
+
+        # R-08: an invalid select value or stakeholder role is refused by
+        # Turbo EA at write time (422); make it a conflict in the preview so
+        # the user sees it before applying.
+        if (bad_options or bad_roles) and row["action"] != "conflict":
+            parts = []
+            if bad_options:
+                parts.append("ongeldige keuzewaarde (" + "; ".join(bad_options) + ")")
+            if bad_roles:
+                parts.append("onbekende stakeholderrol (" + "; ".join(bad_roles) + ")")
+            row["action"] = "conflict"
+            row["note"] = (row.get("note") + " · " if row.get("note") else "") + " · ".join(parts)
+            elements_out.append(row)
+            by_identifier[identifier] = row
+            continue
 
         # tags and stakeholders: resolve the names / e-mail addresses to ids
         # for a new card as well as for a changed one
@@ -968,9 +1134,66 @@ def build_preview(
             row["note"] = "Eindpunt heeft geen kaarttype (conflict bij het element)"
             continue
 
-        rt, candidates = _choose_relation_type(
-            archi_relation, source_el["card_type"], target_el["card_type"], relation_types
-        )
+        # R-03: a properties export writes the real relation type in
+        # tea-relation-type — the xsi:type may be an Association fallback (the
+        # ArchiMate matrix does not allow the original type between these
+        # element types) or the relation type may resolve differently. Use the
+        # property when it names a known relation type and the endpoints fit;
+        # otherwise fall back to the xsi:type + card types mapping.
+        declared_rt = (rel["properties"].get(P_REL_TYPE) or [""])[0]
+        declared_rt_obj = None
+        if declared_rt:
+            declared_rt_obj = next(
+                (r for r in relation_types or [] if str(r.get("key") or "") == declared_rt),
+                None,
+            )
+            if declared_rt_obj is not None:
+                d_src, d_tgt = _relation_direction(declared_rt_obj)
+                # in the file's direction: the ArchiMate source side carries
+                # the source card type, the target side the target card type
+                file_src_type = (
+                    declared_rt_obj.get("source_type_key")
+                    if d_src == "source"
+                    else declared_rt_obj.get("target_type_key")
+                )
+                file_tgt_type = (
+                    declared_rt_obj.get("target_type_key")
+                    if d_tgt == "target"
+                    else declared_rt_obj.get("source_type_key")
+                )
+                if (file_src_type, file_tgt_type) == (
+                    source_el["card_type"],
+                    target_el["card_type"],
+                ):
+                    rt, candidates = declared_rt_obj, []
+                    if _camel(declared_rt_obj.get("archimate_relationship")) != archi_relation:
+                        row["note"] = (
+                            f"Relatietype {declared_rt} uit tea-relation-type gebruikt; "
+                            f"xsi:type {archi_relation} wijkt af"
+                        )
+                else:
+                    row["note"] = (
+                        f"tea-relation-type {declared_rt} past niet bij de eindpunten "
+                        f"({source_el['card_type']} → {target_el['card_type']}); "
+                        "de xsi:type-mapping wordt gebruikt"
+                    )
+                    rt, candidates = _choose_relation_type(
+                        archi_relation,
+                        source_el["card_type"],
+                        target_el["card_type"],
+                        relation_types,
+                    )
+            else:
+                rt, candidates = _choose_relation_type(
+                    archi_relation,
+                    source_el["card_type"],
+                    target_el["card_type"],
+                    relation_types,
+                )
+        else:
+            rt, candidates = _choose_relation_type(
+                archi_relation, source_el["card_type"], target_el["card_type"], relation_types
+            )
         if rt is None and candidates:
             # several relation types fit this pair: the preview offers the
             # candidates and the user picks one (relation_choices)
@@ -1161,6 +1384,28 @@ def build_preview(
             + "."
         )
 
+    # R-06: the extra (foreign) attribute keys per card type, so an admin can
+    # add a field with that key in Admin → Metamodel and the value shows up.
+    extra_by_type: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in elements_out:
+        for extra in row.get("extra_properties") or []:
+            key = (str(row.get("card_type") or ""), extra["key"])
+            entry = extra_by_type.get(key)
+            if entry is None:
+                entry = {
+                    "key": extra["key"],
+                    "name": extra["name"],
+                    "card_type": row.get("card_type") or "",
+                    "count": 0,
+                    "example": "",
+                    "value_type": "string",
+                }
+                extra_by_type[key] = entry
+            entry["count"] += 1
+            if not entry["example"]:
+                entry["example"] = row.get("name") or row["identifier"]
+    extra_keys = sorted(extra_by_type.values(), key=lambda e: (e["card_type"], e["key"]))
+
     return {
         "sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
         "model_name": parsed["name"],
@@ -1173,6 +1418,7 @@ def build_preview(
         "mapping": mapping,
         "export_version": export_version,
         "version_warning": version_warning,
+        "extra_keys": extra_keys,
         "definitions": {
             "total": len(definitions),
             "matched": len(matched_defs),
@@ -1218,8 +1464,19 @@ async def _check_sibling_conflicts(ctx: ExtensionContext, preview: dict[str, Any
             continue  # the parent is created in this same import: no existing sibling
         try:
             page = await ctx.data.search_cards(
-                type=row["card_type"], search=name, parent_id=parent or None, page_size=50
+                type=row["card_type"],
+                search=name,
+                parent_id=parent or None,
+                page_size=50,
+                include_archived=True,
             )
+        except TypeError:
+            try:
+                page = await ctx.data.search_cards(
+                    type=row["card_type"], search=name, parent_id=parent or None, page_size=50
+                )
+            except Exception:  # noqa: BLE001 - a failed search is not a reason to block
+                continue
         except Exception:  # noqa: BLE001 - a failed search is not a reason to block
             continue
         wanted = name.lower()
@@ -1257,6 +1514,7 @@ class ImportRequest(BaseModel):
     card_types: list[dict[str, Any]] = []
     relation_types: list[dict[str, Any]] = []
     relation_choices: dict[str, str] = {}
+    card_type_choices: dict[str, str] = {}
 
 
 class ApplyRequest(ImportRequest):
@@ -1273,7 +1531,16 @@ async def _existing_state(
     for start in range(0, len(card_ids), 500):
         chunk = card_ids[start:start + 500]
         try:
-            rows = await ctx.data.get_cards(chunk)
+            # R-07: archived cards must be found too, otherwise an export with
+            # "Include archived cards" proposes to create a second card with
+            # the same id, or fails at apply.
+            rows = await ctx.data.get_cards(chunk, include_archived=True)
+        except TypeError:
+            # an SDK whose get_cards has no include_archived parameter
+            try:
+                rows = await ctx.data.get_cards(chunk)
+            except Exception:  # noqa: BLE001 - a missing id or a denied read is not fatal
+                rows = []
         except Exception:  # noqa: BLE001 - a missing id or a denied read is not fatal
             rows = []
         for card in rows:
@@ -1285,7 +1552,15 @@ async def _existing_state(
         for start in range(0, len(card_ids), 500):
             chunk = card_ids[start:start + 500]
             try:
-                rows = await ctx.data.get_relations_for(chunk)
+                # R-07: relations outside their lifecycle window are inactive
+                # today and excluded by default; an exported relation must
+                # still be matched.
+                rows = await ctx.data.get_relations_for(chunk, include_inactive=True)
+            except TypeError:
+                try:
+                    rows = await ctx.data.get_relations_for(chunk)
+                except Exception:  # noqa: BLE001
+                    rows = []
             except Exception:  # noqa: BLE001
                 rows = []
             for rel in rows:
@@ -1405,6 +1680,7 @@ async def import_preview(
             existing_cards=existing_cards,
             existing_relations=existing_relations,
             relation_choices=getattr(body, "relation_choices", {}) or {},
+            card_type_choices=getattr(body, "card_type_choices", {}) or {},
             **caps,
         )
         await _check_sibling_conflicts(ctx, preview)
@@ -1435,6 +1711,7 @@ async def import_apply(
             existing_cards=existing_cards,
             existing_relations=existing_relations,
             relation_choices=getattr(body, "relation_choices", {}) or {},
+            card_type_choices=getattr(body, "card_type_choices", {}) or {},
             **caps,
         )
         await _check_sibling_conflicts(ctx, preview)

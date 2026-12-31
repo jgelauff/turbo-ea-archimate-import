@@ -36,6 +36,16 @@ export default {
   "page.column.note": "Note",
   "page.column.changes": "Changes",
   "page.notStarted": "The extension's backend has not started yet. Restart the Turbo EA backend and reload this page.",
+  "page.extraKeys.title": "Properties Turbo EA does not know",
+  "page.extraKeys.help":
+    "These properties are kept on the card as an extra attribute (key ext-...). " +
+    "To show the value on the card, add a field with exactly that key in Admin → Metamodel.",
+  "page.extraKeys.cardType": "Card type",
+  "page.extraKeys.name": "Property name in the file",
+  "page.extraKeys.key": "Attribute key",
+  "page.extraKeys.count": "Cards",
+  "page.extraKeys.example": "Example card",
+  "page.chooseCardType": "choose card type",
   "page.chooseRelation": "choose relation type",
   "page.column.relation": "Relation type",
   "page.column.source": "Source",

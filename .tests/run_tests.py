@@ -342,7 +342,7 @@ def test_status_tags_stakeholders():
         <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
         <property propertyDefinitionRef="tea-status"><value>ARCHIVED</value></property>
         <property propertyDefinitionRef="tea-tag"><value>Kern</value></property>
-        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=responsible</value></property>
         </properties></element></elements></model>"""
     p = preview(xml, cards={card["id"]: imp._card_dict(card)}, rels={},
                 tag_index=tag_index, tag_by_id=tag_by_id, existing_tags={card["id"]: []},
@@ -353,7 +353,7 @@ def test_status_tags_stakeholders():
     check("tag is een wijziging", changes.get("tags", {}).get("new") == "Kern", str(changes))
     check("stakeholder is een wijziging", "stakeholders" in changes, str(changes))
     check("tags_to_set heeft tag-1", p["elements"][0].get("tags_to_set") == ["tag-1"])
-    check("stakeholder toe te voegen", p["elements"][0].get("stakeholders_to_add") == [{"user_id": "u1", "role": "owner"}])
+    check("stakeholder toe te voegen", p["elements"][0].get("stakeholders_to_add") == [{"user_id": "u1", "role": "responsible"}])
 
 
 # BusinessProcess -> BusinessProcess Triggering heeft twee kandidaten in dit
@@ -534,7 +534,7 @@ def test_apply_creates_and_updates():
         <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
         <property propertyDefinitionRef="tea-status"><value>ACTIVE</value></property>
         <property propertyDefinitionRef="tea-tag"><value>Kern</value></property>
-        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=responsible</value></property>
         </properties></element></elements></model>"""
     out = asyncio.run(imp.import_apply(Body(
         xml=xml, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
@@ -849,12 +849,130 @@ def test_write_cap_splits_batches():
 
 
 
+
+EXTRA_XML = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+<name>t</name>
+<propertyDefinitions>
+  <propertyDefinition identifier="propid-1" type="string"><name>Turbo EA card type [tea-card-type]</name></propertyDefinition>
+  <propertyDefinition identifier="propid-2" type="string"><name>Owner team</name></propertyDefinition>
+  <propertyDefinition identifier="propid-3" type="string"><name>Turbo EA attr: Owner team (tea-attr-ownerTeam)</name></propertyDefinition>
+  <propertyDefinition identifier="propid-4" type="string"><name>Turbo EA attr: hostingType (tea-attr-hostingType)</name></propertyDefinition>
+</propertyDefinitions>
+<elements>
+  <element identifier="id-00000000-0000-4000-8000-0000000000a1" xsi:type="ApplicationComponent">
+    <name>App A</name>
+    <properties>
+      <property propertyDefinitionRef="propid-1"><value>Application</value></property>
+      <property propertyDefinitionRef="propid-2"><value>Team X</value></property>
+      <property propertyDefinitionRef="propid-3"><value>Team Y</value></property>
+      <property propertyDefinitionRef="propid-4"><value>cloudSaaS</value></property>
+    </properties>
+  </element>
+  <element identifier="id-00000000-0000-4000-8000-0000000000a2" xsi:type="BusinessActor">
+    <name>Actor A</name>
+  </element>
+</elements>
+</model>"""
+
+
+def test_foreign_properties():
+    print("0.9.0: onbekende properties bewaren en rapporteren (R-02/R-02b/R-06)")
+    p = preview(EXTRA_XML, cards={}, rels={})
+    by_name = {r["name"]: r for r in p["elements"]}
+    app = by_name["App A"]
+    extras = {e["key"]: e["name"] for e in app.get("extra_properties") or []}
+    check("vreemde eigenschap krijgt ext-sleutel", "ext-owner_team" in extras, str(extras))
+    check("tea-attr zonder metamodelveld is extra", "ownerTeam" in extras, str(extras))
+    check("bekend veld is geen extra", "hostingType" not in extras, str(extras))
+    keys = {e["key"]: e for e in p.get("extra_keys") or []}
+    check("extra_keys rapport heeft ext-owner_team", "ext-owner_team" in keys, str(keys))
+    check("extra_keys noemt het kaarttype", keys.get("ext-owner_team", {}).get("card_type") == "Application")
+    check("extra_keys telt", keys.get("ext-owner_team", {}).get("count") == 1)
+    # unknown properties must not swallow the known fields
+    check("bekend veld blijft een gewoon attribuut",
+          app.get("desired", {}).get("attributes", {}).get("hostingType") == "cloudSaaS",
+          str(app.get("desired", {}).get("attributes")))
+    # apply merges the extras into attributes
+    check("ext-sleutel in desired.attributes",
+          app.get("desired", {}).get("attributes", {}).get("ext-owner_team") == "Team X",
+          str(app.get("desired", {}).get("attributes")))
+
+
+def test_card_type_choice():
+    print("0.9.0: kaarttype kiezen in de preview (R-09)")
+    p = preview(EXTRA_XML, cards={}, rels={})
+    by_name = {r["name"]: r for r in p["elements"]}
+    actor = by_name["Actor A"]
+    check("zonder keuze is BusinessActor een conflict", actor["action"] == "conflict")
+    check("kandidaten staan in de rij",
+          sorted(c["key"] for c in actor.get("card_type_candidates") or []) == ["Organization", "Provider"],
+          str(actor.get("card_type_candidates")))
+    p2 = preview(EXTRA_XML, cards={}, rels={},
+                 card_type_choices={actor["identifier"]: "Organization"})
+    actor2 = {r["name"]: r for r in p2["elements"]}["Actor A"]
+    check("met keuze wordt het een create", actor2["action"] == "create", str(actor2.get("note")))
+    check("gekozen kaarttype", actor2["card_type"] == "Organization", str(actor2["card_type"]))
+
+
+def test_select_and_role_validation():
+    print("0.9.0: keuzewaardes en stakeholderrollen valideren (R-08)")
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000c1" xsi:type="ApplicationComponent">
+        <name>App C</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
+        <property propertyDefinitionRef="tea-attr-hostingType"><value>nietBestaand</value></property>
+        <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+        </properties></element></elements></model>"""
+    p = preview(xml, cards={}, rels={})
+    row = p["elements"][0]
+    check("ongeldige keuzewaarde is een conflict", row["action"] == "conflict", row["action"])
+    check("note noemt de keuzewaarde", "nietBestaand" in row["note"], row["note"])
+    check("note noemt de stakeholderrol", "owner" in row["note"], row["note"])
+    xml_ok = xml.replace("nietBestaand", "cloudSaaS").replace("alice@example.org=owner", "alice@example.org=responsible")
+    p2 = preview(xml_ok, cards={}, rels={})
+    check("geldige waarde is geen conflict", p2["elements"][0]["action"] == "create", p2["elements"][0]["note"])
+
+
+def test_relation_type_property():
+    print("0.9.0: relatietype uit tea-relation-type (R-03)")
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>t</name><elements>
+      <element identifier="id-00000000-0000-4000-8000-0000000000d1" xsi:type="ApplicationComponent">
+        <name>App D</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>Application</value></property></properties></element>
+      <element identifier="id-00000000-0000-4000-8000-0000000000d2" xsi:type="Capability">
+        <name>Cap D</name><properties>
+        <property propertyDefinitionRef="tea-card-type"><value>BusinessCapability</value></property></properties></element>
+      </elements>
+      <relationships>
+      <relationship identifier="rel-00000000-0000-4000-8000-0000000000d3"
+        source="id-00000000-0000-4000-8000-0000000000d1"
+        target="id-00000000-0000-4000-8000-0000000000d2" xsi:type="Association">
+        <name>koppeling</name><properties>
+        <property propertyDefinitionRef="tea-relation-type"><value>relAppToBC</value></property>
+        </properties></relationship>
+      </relationships></model>"""
+    p = preview(xml, cards={}, rels={})
+    row = p["relationships"][0]
+    check("relation type uit tea-relation-type gebruikt",
+          row.get("relation_type") == "relAppToBC", str(row.get("relation_type")) + " / " + row.get("note", ""))
+    check("geen conflict meer", row["action"] != "conflict", row["action"])
+
+
 def main() -> int:
     test_parsing()
     test_mapping_choice()
     test_value_stream_file()
     test_roundtrip_exports()
     test_v090_keys()
+    test_foreign_properties()
+    test_card_type_choice()
+    test_select_and_role_validation()
+    test_relation_type_property()
     test_absent_meaning()
     test_status_tags_stakeholders()
     test_relation_choice()
