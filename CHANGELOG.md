@@ -3,6 +3,30 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.9.0] - 2026-12-31
+
+Version numbers now follow the ArchiMate® Export extension: this is the first
+release under the aligned 0.9.x scheme (the previous release was 0.2.2).
+
+### Added
+- **Property keys are resolved since 0.9.0 (R-01).** A `property` is matched to its
+  key via the definition's `identifier` (old `tea-…` refs) or the bracketed key token
+  in the definition `<name>` (files re-exported by Archi); the export version is read
+  from `tea-export-version` and shown, with a warning when the file comes from a newer
+  export (R-10). A file with definitions but no recognised key shows a notice (R-04).
+- **Properties Turbo EA does not know are kept (R-02, R-02b)** on the card as an
+  attribute with an `ext-…` key; the preview lists them per card type (R-06).
+- **Relation type from `tea-relation-type` (R-03)** when present and the endpoints fit.
+- **Archived cards and inactive relations** are found (R-07).
+- **Select values and stakeholder roles are validated** in the preview: an unknown
+  option key or role makes the row a conflict with the valid values (R-08).
+- **Choose the card type in the preview (R-09)** for element types the metamodel maps
+  to several candidates (BusinessActor, Grouping).
+- Links to the manual and the README on the page (R-12).
+
+### Changed
+- Version aligned with the export extension (0.2.2 → 0.9.0).
+
 ## [0.2.2] - 2026-12-29
 
 ### Changed
