@@ -131,6 +131,16 @@ extension).
   `relation`, `rights`. Empty values are left out.
 - **`xml:lang`** — the language of the instance/user (the UI language) goes on
   every `<name>`, `<documentation>` and `<value>`, and as `<dc:language>`.
+- **Selection export (0.9.0, E-V2-01)** — the checkbox *Export a selection (a
+  diagram instead of everything)* exports only the cards of the chosen diagram,
+  optionally plus the cards reachable via a relation up to *Extra hops via
+  relations* (0 = only the diagram's cards; 1 = also the cards one step away,
+  and so on). Relations are kept only when both ends are in the selection, so
+  the closure stays intact. The report shows the scope: how many cards and
+  relations were selected and how many were left out. With *Export diagrams as
+  views* on, the views of the selected diagram come along. The file is a normal
+  properties export: importing it updates only the cards in it and never
+  touches the rest.
 
 ---
 

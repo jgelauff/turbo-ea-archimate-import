@@ -1044,6 +1044,41 @@ def test_view_xml_builder():
     check("card type als fallback", "cardType=\"Application\"" in x, x[:200])
 
 
+
+def test_export_scope():
+    print("0.9.0: selectie-export — scope en hops (E-V2-01)")
+    import importlib
+    if "turbo_ext_local_archimate_export" not in sys.modules:
+        exp_sdk = sys.modules["app.services.extensions.sdk"]
+        for n in ("ExtensionContext", "ExtensionJob", "ExtensionMigration"):
+            setattr(exp_sdk, n, object)
+        sys.path.insert(0, str(ROOT / "local-archimate-export/backend"))
+        importlib.import_module("turbo_ext_local_archimate_export.archimate_export")
+    mod = sys.modules["turbo_ext_local_archimate_export.archimate_export"]
+
+    def card(cid):
+        return types.SimpleNamespace(id=cid, type="Application", name="c" + cid, attributes={}, parent_id=None)
+
+    def rel(rid, a, b):
+        return types.SimpleNamespace(id=rid, source_id=a, target_id=b, type="relAppToITC", description="")
+
+    cards = [card("a"), card("b"), card("c"), card("d")]
+    rels = [rel("r1", "a", "b"), rel("r2", "b", "c"), rel("r3", "c", "d")]
+    scoped, srels, rep = mod._apply_scope(cards, rels, ["a"], 0)
+    check("hop 0: alleen a", [c.id for c in scoped] == ["a"], str([c.id for c in scoped]))
+    check("hop 0: geen relaties", len(srels) == 0)
+    check("rapport left out", rep["cards_left_out"] == 3 and rep["relations_left_out"] == 3, str(rep))
+    scoped, srels, rep = mod._apply_scope(cards, rels, ["a"], 1)
+    check("hop 1: a en b", sorted(c.id for c in scoped) == ["a", "b"], str([c.id for c in scoped]))
+    check("hop 1: r1 meegenomen", [r.id for r in srels] == ["r1"], str([r.id for r in srels]))
+    scoped, srels, rep = mod._apply_scope(cards, rels, ["a"], 2)
+    check("hop 2: a, b en c", sorted(c.id for c in scoped) == ["a", "b", "c"], str([c.id for c in scoped]))
+    check("hop 2: r1 en r2", sorted(r.id for r in srels) == ["r1", "r2"], str([r.id for r in srels]))
+    check("hop 2: added by hops", rep["cards_added_by_hops"] == 2, str(rep))
+    scoped, srels, rep = mod._apply_scope(cards, rels, ["onbekend"], 0)
+    check("onbekende kaart telt niet", len(scoped) == 0 and rep["cards_in_scope_start"] == 0, str(rep))
+
+
 def main() -> int:
     test_parsing()
     test_mapping_choice()
@@ -1056,6 +1091,7 @@ def main() -> int:
     test_relation_type_property()
     test_views_parse_and_preview()
     test_view_xml_builder()
+    test_export_scope()
     test_absent_meaning()
     test_status_tags_stakeholders()
     test_relation_choice()
