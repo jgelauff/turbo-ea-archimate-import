@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Удалить диаграммы",
   "page.runs.auditLogHint": "Карточки и связи импорта откатываются в журнале аудита (пакет расширения).",
   "page.runs.auditLogLink": "Открыть журнал аудита",
+  "page.runs.deleting": "Удаление…",
+  "page.runs.deleted": "Удалено диаграмм: {n}.",
+  "page.runs.deletedPartial": "Удалено только {done} из {total} диаграмм:",
 };

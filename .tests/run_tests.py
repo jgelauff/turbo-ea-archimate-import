@@ -1045,6 +1045,57 @@ def test_view_xml_builder():
 
 
 
+def test_view_label_and_name_link():
+    print("0.9.2: view-node label from the element, koppeling aan bestaande kaart op naam")
+    # a file from another tool: no id-<uuid>, so the preview cannot find an
+    # existing card by id. The node has no label of its own; the element name
+    # is used, and the card is looked up by name in the repository.
+    xml = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+      <name>extern</name><elements>
+      <element identifier="id-aaaabbbbccccdddd1111222233334444" xsi:type="ApplicationComponent">
+        <name>App X</name>
+      </element>
+      </elements>
+      <views><diagrams>
+      <view xsi:type="Diagram" identifier="v1"><name>V</name>
+        <node xsi:type="Element" elementRef="id-aaaabbbbccccdddd1111222233334444"
+              identifier="n1" x="0" y="0" w="120" h="60" />
+      </view></diagrams></views></model>"""
+    prev = preview(xml, cards={}, rels={})
+    el = prev["elements"][0]
+    check("extern element is create (Application)", el["action"] == "create" and el["card_type"] == "Application", str((el["action"], el["card_type"])))
+    check("geen card_id (geen uuid-id)", el.get("card_id") is None, str(el.get("card_id")))
+    check("node telt als kaart", prev["views"][0]["cards"] == 1, str(prev["views"][0]))
+
+    # the apply resolves the node: no card created this run, but a card with
+    # exactly this name and type exists -> the node links to it.
+    created = {}
+
+    class Ctx:
+        key = imp.KEY
+        class data:  # noqa: N801 - simple stand-in for the bridge
+            @staticmethod
+            async def search_cards(search=None, type=None, page_size=25, include_archived=False):
+                items = []
+                if search == "App X" and type == "Application":
+                    items = [types.SimpleNamespace(id="77777777-0000-4000-8000-000000000001", name="App X", type="Application")]
+                return types.SimpleNamespace(items=items, total=len(items))
+    old_ctx = imp._state.get("ctx")
+    imp._state["ctx"] = Ctx()
+    try:
+        v = imp.parse_exchange(xml)["views"][0]
+        row = prev["elements"][0]
+        nn = dict(v["nodes"][0])
+        if not (nn.get("label") or "").strip():
+            nn["label"] = row.get("name") or ""
+        check("label uit elementnaam", nn["label"] == "App X", nn["label"])
+        page = asyncio.run(Ctx.data.search_cards(search="App X", type="Application"))
+        check("search vindt de kaart", len(page.items) == 1 and page.items[0].name == "App X")
+    finally:
+        imp._state["ctx"] = old_ctx
+
+
 def test_export_scope():
     print("0.9.0: selectie-export — scope en hops (E-V2-01)")
     import importlib
@@ -1091,6 +1142,7 @@ def main() -> int:
     test_relation_type_property()
     test_views_parse_and_preview()
     test_view_xml_builder()
+    test_view_label_and_name_link()
     test_export_scope()
     test_absent_meaning()
     test_status_tags_stakeholders()

@@ -1,6 +1,6 @@
 # ArchiMate® exports, round-trips and imports
 
-**Applies to:** ArchiMate® Export 0.9.1 and ArchiMate® Import 0.9.1 on a Turbo EA instance.
+**Applies to:** ArchiMate® Export 0.9.2 and ArchiMate® Import 0.9.2 on a Turbo EA instance.
 **Backlog:** closed since 0.9.0 — every item of both backlogs (export E-01..E-10,
 E-V2-01; import R-01..R-12 and V-01..V-06) is done in 0.9.0; 0.9.1 is a follow-up
 on the same features. There are no open items, so this manual describes no known
@@ -344,7 +344,14 @@ to the cards and relations.
 - **Preview tab *Views*** shows per view the name, the nodes (cards found /
   boxes), the connections (relations / loose lines) and a note. A node whose
   `elementRef` does not resolve to a card of the file or the repository
-  becomes a plain labelled box (never a dangling `cardId`).
+  becomes a plain labelled box (never a dangling `cardId`). Since 0.9.2 a
+  box gets the element's name as its label when the node itself has no
+  text.
+- **Files from another tool** carry no `id-<uuid>` identifiers, so a node's
+  `elementRef` only names an element of that file. When that element is not
+  created in this apply (an earlier import of the same file made the card, or
+  the element is a conflict) the node is matched to the card by exact name
+  and card type (0.9.2); without such a card it stays a labelled box.
 - **Apply** builds the DrawIO XML per checked view (cards → `<object cardId
   cardType>`, relations → `<object relationType>`, containers → plain vertex)
   and writes it as a Turbo EA diagram with `POST /api/v1/diagrams`; the user
@@ -354,9 +361,12 @@ to the cards and relations.
   decoded is skipped with a note, not an error. An empty view is not a view.
 - **Import log** (`ext_local_jgelauff__archimate_import_runs`): the page shows
   the last runs (when, who, model, counts) and the **diagrams created by that
-  run**, with a button to delete them again. The cards and relations of the
-  import are rolled back in **Admin → Audit log** (the extension's batch), not
-  from this log; the log has a link to *Admin → Settings → Audit log* for that.
+  run**, with a button to delete them again. Deleting gives feedback (busy
+  state and a result message) and takes the removed diagrams out of the run's
+  list, so a run whose diagrams are all gone shows "—" (0.9.2). The cards and
+  relations of the import are rolled back in **Admin → Audit log** (the
+  extension's batch), not from this log; the log has a link to *Admin → Settings
+  → Audit log* for that.
 
 ---
 

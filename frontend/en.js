@@ -99,4 +99,7 @@ export default {
   "page.runs.deleteDiagrams": "Delete diagrams",
   "page.runs.auditLogHint": "The cards and relations of an import are rolled back in the Audit log (the extension's batch).",
   "page.runs.auditLogLink": "Open the Audit log",
+  "page.runs.deleting": "Deleting…",
+  "page.runs.deleted": "Deleted {n} diagram(s).",
+  "page.runs.deletedPartial": "Only {done} of {total} diagram(s) deleted:",
 };

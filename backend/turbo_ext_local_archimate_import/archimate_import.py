@@ -1787,6 +1787,7 @@ def build_preview(
         node_refs: list[str] = []
         cards_found = 0
         unmatched = 0
+        conflicts = 0
         containers = 0
         for n in v.get("nodes") or []:
             ref = str(n.get("elementRef") or "")
@@ -1803,6 +1804,12 @@ def build_preview(
                     unmatched += 1
                     containers += 1
                     continue
+            if row.get("action") == "conflict" or not row.get("card_type"):
+                # the element is not imported as a card (conflict or not chosen):
+                # the node becomes a labelled box, not a card
+                conflicts += 1
+                containers += 1
+                continue
             cards_found += 1
         rel_found = 0
         lines = 0
@@ -1823,6 +1830,11 @@ def build_preview(
             warnings.append(
                 f"{unmatched} node(s) verwijzen naar een element dat niet in het bestand of de repository staat; "
                 "die worden een lege kaderbox (label) zonder kaart"
+            )
+        if conflicts:
+            warnings.append(
+                f"{conflicts} node(s) verwijzen naar een element dat niet als kaart geïmporteerd wordt "
+                "(conflict of niet geselecteerd); die worden een kaderbox met de elementnaam, zonder kaart"
             )
         action = "create"
         views_out.append(
@@ -2585,6 +2597,44 @@ async def import_apply(
         except (ET.ParseError, ValueError):
             parsed_views = []
         by_view_id = {v["identifier"]: v for v in parsed_views}
+
+        # 0.9.2: a file from another tool has no id-<uuid> identifiers, so a
+        # node's elementRef names an element of that file and nothing else.
+        # When the element is not created in this apply (an earlier import of
+        # the same file made the card, or the element is a conflict) the node
+        # still belongs to its card: look the card up by name (+ type) in the
+        # repository, once per name. Only an exact, unique name match counts.
+        name_lookup_cache: dict[tuple[str, str], str | None] = {}
+
+        async def card_by_name(name: str, ctype: str) -> str | None:
+            key = (name.strip().lower(), (ctype or "").lower())
+            if key in name_lookup_cache:
+                return name_lookup_cache[key]
+            found: str | None = None
+            if name.strip():
+                try:
+                    page = await ctx.data.search_cards(
+                        search=name, type=ctype or None, page_size=25, include_archived=True
+                    )
+                    items = list(getattr(page, "items", None) or [])
+                except Exception:  # noqa: BLE001 - a denied or failed lookup is no link
+                    items = []
+                exact = [
+                    c for c in items
+                    if str(getattr(c, "name", "") or "").strip().lower() == name.strip().lower()
+                    and (not ctype or str(getattr(c, "type", "") or "") == ctype)
+                ]
+                if len(exact) == 1:
+                    found = str(getattr(exact[0], "id", "") or "") or None
+                if found and found not in cards_now:
+                    cards_now[found] = {
+                        "id": found,
+                        "name": str(getattr(exact[0], "name", "") or name),
+                        "type": str(getattr(exact[0], "type", "") or ctype or ""),
+                    }
+            name_lookup_cache[key] = found
+            return found
+
         for vrow in preview.get("views") or []:
             vid = vrow.get("identifier") or ""
             if vid not in selected_views:
@@ -2605,7 +2655,15 @@ async def import_apply(
                         el_by_identifier.get("id-" + target) if target else None
                     )
                     if row is not None:
+                        # the node's own text is empty in most exchange files;
+                        # the element carries the name
+                        if not (nn.get("label") or "").strip():
+                            nn["label"] = row.get("name") or ""
                         new_cid = created_ids.get(row["identifier"]) or row.get("card_id")
+                        if not new_cid and row.get("card_type"):
+                            new_cid = await card_by_name(
+                                str(row.get("name") or ""), str(row.get("card_type") or "")
+                            )
                         if new_cid:
                             nn["elementRef"] = "id-" + str(new_cid)
                 resolved_nodes.append(nn)

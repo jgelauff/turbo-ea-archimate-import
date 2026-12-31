@@ -1,7 +1,7 @@
 {
   "key": "local-jgelauff--archimate-import",
   "name": "ArchiMate Import",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "vendor": "Jos Gelauff",
   "license": "MIT",
   "homepage": "https://github.com/jgelauff/turbo-ea-archimate-import",
@@ -19,7 +19,7 @@
   "backend": {
     "entrypoint": "turbo_ext_local_archimate_import.archimate_import:extension",
     "wheels": [
-      "wheels/turbo_ext_local_archimate_import-0.9.1-py3-none-any.whl"
+      "wheels/turbo_ext_local_archimate_import-0.9.2-py3-none-any.whl"
     ]
   },
   "frontend": {

@@ -22,7 +22,7 @@ bridge (grant `core.cards.write`), lands in one audited batch
 
    Restart the backend so the setting is read (`docker compose up -d backend`).
 2. In Turbo EA open **Admin → Extensions → Installed** and install
-   `dist/local-jgelauff--archimate-import-0.9.1.teax` (**Install from file…**).
+   `dist/local-jgelauff--archimate-import-0.9.2.teax` (**Install from file…**).
 3. Give the permission `ext.local-jgelauff--archimate-import.import` to the roles
    that may import (Admin → Users & Roles). The Admin role has it already.
 4. Reload the page. **ArchiMate® Import** is in the Admin menu.

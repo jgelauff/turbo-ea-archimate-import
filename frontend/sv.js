@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Ta bort diagram",
   "page.runs.auditLogHint": "Korten och relationerna från en import rullas tillbaka i Auditloggen (extentionens batch).",
   "page.runs.auditLogLink": "Öppna auditloggen",
+  "page.runs.deleting": "Tar bort…",
+  "page.runs.deleted": "{n} diagram(men) borttagna.",
+  "page.runs.deletedPartial": "Endast {done} av {total} diagram(men) borttagna:",
 };

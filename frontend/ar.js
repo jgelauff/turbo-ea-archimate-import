@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "حذف المخططات",
   "page.runs.auditLogHint": "يمكن التراجع عن بطاقات الاستيراد وعلاقاته في سجل التدقيق (دفعة الإضافة).",
   "page.runs.auditLogLink": "افتح سجل التدقيق",
+  "page.runs.deleting": "جارٍ الحذف…",
+  "page.runs.deleted": "تم حذف {n} من المخططات.",
+  "page.runs.deletedPartial": "تم حذف {done} فقط من أصل {total} مخطط:",
 };

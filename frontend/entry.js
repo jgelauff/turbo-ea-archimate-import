@@ -351,17 +351,48 @@ function ArchimateImportPage() {
     refreshRuns();
   }, [refreshRuns]);
 
-  // V-06: remove the diagrams a run created (only when still unchanged in name)
+  // V-06: remove the diagrams a run created.
+  // 0.9.2: the click gives feedback (busy state, result message) and the log
+  // row is updated: the diagrams that are gone are taken out of the run's
+  // view list, so the table shows "—" instead of a button that does nothing.
+  const [deletingRun, setDeletingRun] = React.useState("");
+  const [runMessage, setRunMessage] = React.useState(null);
   const deleteRunDiagrams = async (run) => {
     const views = run.views || [];
+    if (!views.length || deletingRun) return;
+    setDeletingRun(run.run_id);
+    setRunMessage(null);
+    const remaining = [];
+    const errors = [];
     for (const v of views) {
       try {
         await api.delete("/diagrams/" + v.diagram_id);
       } catch (e) {
-        /* one failure does not stop the loop; the list refreshes below */
+        // already gone (404) counts as removed; anything else stays in the list
+        const status = e && (e.status || (e.response && e.response.status));
+        if (status === 404) continue;
+        remaining.push(v);
+        errors.push(v.view_name + ": " + (e && e.message ? e.message : String(e)));
       }
     }
+    // keep the log in step with the repository: only the ones that failed stay
+    try {
+      await api.post("/ext/" + KEY + "/import/runs/" + run.run_id + "/views", {
+        views: remaining,
+      });
+    } catch (e) {
+      /* the refresh below shows the stored state anyway */
+    }
     refreshRuns();
+    const done = views.length - remaining.length;
+    const fmt = (key, vals) =>
+      Object.entries(vals).reduce((acc, [k, v]) => acc.replace("{" + k + "}", String(v)), t(key));
+    if (errors.length) {
+      setRunMessage({ severity: "warning", text: fmt("page.runs.deletedPartial", { done, total: views.length }) + " " + errors.join("; ") });
+    } else {
+      setRunMessage({ severity: "success", text: fmt("page.runs.deleted", { n: done }) });
+    }
+    setDeletingRun("");
   };
   const [choices, setChoices] = React.useState({});
   const [cardTypeChoices, setCardTypeChoices] = React.useState({});
@@ -705,6 +736,8 @@ function ArchimateImportPage() {
         mui.Box,
         { sx: { mt: 3 } },
         h(mui.Typography, { variant: "subtitle2", sx: { mb: 1 } }, t("page.runs.title")),
+        runMessage &&
+          h(mui.Alert, { severity: runMessage.severity, sx: { mb: 1 } }, runMessage.text),
         // 0.9.0: the cards and relations of an import are not rolled back here
         // but in the Audit log; the log points there.
         h(
@@ -760,8 +793,15 @@ function ArchimateImportPage() {
                   (r.views || []).length > 0
                     ? h(
                         mui.Button,
-                        { size: "small", color: "error", onClick: () => deleteRunDiagrams(r) },
-                        t("page.runs.deleteDiagrams") + " (" + (r.views || []).length + ")"
+                        {
+                          size: "small",
+                          color: "error",
+                          disabled: deletingRun === r.run_id,
+                          onClick: () => deleteRunDiagrams(r),
+                        },
+                        deletingRun === r.run_id
+                          ? t("page.runs.deleting")
+                          : t("page.runs.deleteDiagrams") + " (" + (r.views || []).length + ")"
                       )
                     : "—"
                 )

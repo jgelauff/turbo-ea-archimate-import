@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Slet diagrammer",
   "page.runs.auditLogHint": "Kortene og relationerne fra en import rulles tilbage i revisionsloggen (extentionens batch).",
   "page.runs.auditLogLink": "Åbn revisionsloggen",
+  "page.runs.deleting": "Sletter…",
+  "page.runs.deleted": "{n} diagram(mer) slettet.",
+  "page.runs.deletedPartial": "Kun {done} af {total} diagram(mer) slettet:",
 };

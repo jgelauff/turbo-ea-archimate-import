@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Diagramme löschen",
   "page.runs.auditLogHint": "Die Karten und Beziehungen eines Imports werden im Auditprotokoll (die Charge der Erweiterung) zurückgerollt.",
   "page.runs.auditLogLink": "Auditprotokoll öffnen",
+  "page.runs.deleting": "Wird gelöscht…",
+  "page.runs.deleted": "{n} Diagramm(e) gelöscht.",
+  "page.runs.deletedPartial": "Nur {done} von {total} Diagramm(en) gelöscht:",
 };

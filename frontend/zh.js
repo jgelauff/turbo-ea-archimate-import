@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "删除图表",
   "page.runs.auditLogHint": "导入的卡片和关系可在审计日志（扩展的批次）中回滚。",
   "page.runs.auditLogLink": "打开审计日志",
+  "page.runs.deleting": "正在删除……",
+  "page.runs.deleted": "已删除 {n} 个图表。",
+  "page.runs.deletedPartial": "仅删除了 {total} 个图表中的 {done} 个：",
 };

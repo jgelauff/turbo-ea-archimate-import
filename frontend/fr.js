@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Supprimer les diagrammes",
   "page.runs.auditLogHint": "Les fiches et relations d'un import se rétablissent dans le Journal d'audit (le lot de l'extension).",
   "page.runs.auditLogLink": "Ouvrir le Journal d'audit",
+  "page.runs.deleting": "Suppression…",
+  "page.runs.deleted": "{n} diagramme(s) supprimé(s).",
+  "page.runs.deletedPartial": "Seulement {done} sur {total} diagramme(s) supprimé(s) :",
 };

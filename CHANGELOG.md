@@ -3,6 +3,13 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.9.2] - 2026-12-31
+
+### Fixed
+- **Delete diagrams in the import log gives feedback.** The button shows a busy state, a result message says how many diagrams were removed, and the log row is updated (a run whose diagrams are all gone shows "—" instead of a button that does nothing). Only diagrams that failed to delete stay in the list.
+- **View nodes link to their cards for files from another tool** (no `id-<uuid>` identifiers): when the element was not created in this run — the card already exists from an earlier import, or the element is a conflict — the node is matched to the card by exact name and card type instead of becoming an empty box.
+- **View nodes without their own label get the element name** (most exchange files leave the node text empty), so an unlinked node is a readable box instead of an empty one.
+
 ## [0.9.1] - 2026-12-31
 
 ### Changed

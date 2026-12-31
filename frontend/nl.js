@@ -99,4 +99,7 @@ export default {
   "page.runs.deleteDiagrams": "Diagrammen verwijderen",
   "page.runs.auditLogHint": "De kaarten en relaties van een import draai je terug in het Auditlog (de batch van de extensie).",
   "page.runs.auditLogLink": "Open het Auditlog",
+  "page.runs.deleting": "Bezig met verwijderen…",
+  "page.runs.deleted": "{n} diagram(men) verwijderd.",
+  "page.runs.deletedPartial": "Slechts {done} van {total} diagram(men) verwijderd:",
 };

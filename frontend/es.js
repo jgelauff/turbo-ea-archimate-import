@@ -94,4 +94,7 @@ export default {
   "page.runs.deleteDiagrams": "Eliminar diagramas",
   "page.runs.auditLogHint": "Las fichas y relaciones de una importación se revierten en el Registro de auditoría (el lote de la extensión).",
   "page.runs.auditLogLink": "Abrir el Registro de auditoría",
+  "page.runs.deleting": "Eliminando…",
+  "page.runs.deleted": "{n} diagrama(s) eliminado(s).",
+  "page.runs.deletedPartial": "Solo {done} de {total} diagrama(s) eliminado(s):",
 };
