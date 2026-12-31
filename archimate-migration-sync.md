@@ -1,6 +1,10 @@
 # ArchiMate® exports, round-trips and imports
 
-**Applies to:** ArchiMate® Export 0.9.0 and ArchiMate® Import 0.9.0 on a Turbo EA instance.
+**Applies to:** ArchiMate® Export 0.9.1 and ArchiMate® Import 0.9.1 on a Turbo EA instance.
+**Backlog:** closed since 0.9.0 — every item of both backlogs (export E-01..E-10,
+E-V2-01; import R-01..R-12 and V-01..V-06) is done in 0.9.0; 0.9.1 is a follow-up
+on the same features. There are no open items, so this manual describes no known
+gaps; the ids below are kept as references and all point at a **done** row.
 **Metamodel:** Turbo EA's default (standard) metamodel: 13 card types, 46 relation
 types. Appendices A–D describe that default; a customised instance may differ —
 the import always uses the metamodel of the instance you import into (see § 6).
@@ -9,8 +13,8 @@ the import always uses the metamodel of the instance you import into (see § 6).
 
 This document is shared by the export and the import extension and lives in both
 repositories under the same name; edit it in one place and copy it to the other.
-Where a paragraph describes a limitation that is already a backlog item, the
-item's id is given:
+Where a paragraph refers to the item that introduced or changed a feature, the
+item's id is given (all are **done**; see the backlogs):
 
 - **E-xx** — the backlog of the export extension:
   [`local-archimate-export/BACKLOG.md`](https://github.com/jgelauff/turbo-ea-archimate-export/blob/main/BACKLOG.md);
@@ -22,9 +26,9 @@ item's id is given:
 The two absolute links are the same in both copies of this document, so a
 reference never points at the wrong backlog; the relative [`BACKLOG.md`](BACKLOG.md)
 next to this file is the backlog of the repository the copy is in (export or
-import), and the GitHub links above always reach both. A gap marked with an id
-is a known gap, not a promise of a release date. When an item is fixed, update
-this document in the same commit that changes the backlog item.
+import), and the GitHub links above always reach both. When an item is added or
+changes behaviour, update this document in the same commit as the backlog item;
+when an item is done, note the version it was fixed in.
 
 ---
 
@@ -48,8 +52,10 @@ in **Admin → Audit log**.
 
 ## 2. Exporting from Turbo EA
 
-**Admin → ArchiMate® Export.** Six checkboxes, all off by default; then
-**Download XML**.
+**Admin → ArchiMate® Export.** A **Model name** field, six checkboxes (all off by
+default), an optional selection export and an optional metadata block; then
+**Download XML**. **Save settings** stores the model name, the metadata values and
+the checkboxes as defaults for the next visit.
 
 | Option | What it does |
 |---|---|
@@ -199,8 +205,9 @@ it.
 | `<name>` of the relation | Description of the relation |
 | `tea-rel-attr-<key>`, `tea-rel-lifecycle-<phase>` | Fields and lifecycle of the relation |
 
-**Not used by the import:** `<views>` (views and diagrams are ignored, see the
-V-items in the import backlog) and the `type` of the `propertyDefinitions`.
+**Views are imported since 0.9.0 (V-01–V-06):** `<views>` is read and turned
+into Turbo EA diagrams (see § 4). The `type` of the `propertyDefinitions` is
+still not used.
 `tea-export-version` *is* read since 0.9.0: the page shows the export version
 and warns when the file comes from a newer export than the import understands
 (R-10). `tea-relation-type` **is** used since 0.9.0 (R-03): an `Association`
@@ -258,7 +265,8 @@ the definition name:
 Properties the other tool added, or that Turbo EA does not know, are kept as an
 `ext-…` attribute (R-02) and listed in the preview (R-06).
 
-Still open for the round-trip: the views (V-01..V-06 on the import side).
+The views take part in the round-trip too: the preview's *Views* tab shows them
+and *Apply* recreates the diagrams (V-01–V-06, § 4).
 
 ---
 
@@ -441,9 +449,9 @@ effect) only shows in the result per row after apply.
 - **Booleans**: anything not `true`, `yes` or `1` (case-insensitive) becomes
   `false`.
 - **Status** is case-sensitive: `ACTIVE` or `ARCHIVED`.
-- **The pages link to this manual and the README** (export after 0.9.0 both, import after 0.9.0).
-- **No deletions**, no metamodel change, no import of views (the V-items in the
-  import backlog).
+- **The pages link to this manual** (a short *manual* link on both pages).
+- **No deletions** and no change to the metamodel. Views are imported as diagrams
+  since 0.9.0 (see above).
 - **Order in the XML file** (XSD): inside `<model>`: `name`, `documentation`,
   `properties`, `metadata`, `elements`, `relationships`, `organizations`,
   `propertyDefinitions`, `views`. With metadata on, the DC schema is added to
@@ -507,6 +515,8 @@ CI job.
 | What | Where |
 |---|---|
 | Export | `POST /api/v1/ext/local-jgelauff--archimate-export/export/archimate` |
+| Export status | `GET /api/v1/ext/local-jgelauff--archimate-export/export/archimate/status` — `{"started", "key"}`: whether the export backend has started |
+| Export settings | `GET /api/v1/ext/local-jgelauff--archimate-export/export/settings` — `{"model_name", "metadata", "options"}`; `POST` the same shape to save (0.9.1; every checkbox in `options`, a bool is stored as `"1"`/`"0"`) |
 | Import preview | `POST /api/v1/ext/local-jgelauff--archimate-import/import/preview` |
 | Import apply | `POST /api/v1/ext/local-jgelauff--archimate-import/import/apply` |
 | Import status | `GET /api/v1/ext/local-jgelauff--archimate-import/import/status` — `{"started", "key"}`: whether the extension backend has started |
@@ -549,6 +559,8 @@ a script must send the same context:
 | `relation_choices` | preview, apply | `{relationship identifier: relation type key}`, for the *choose relation type* dropdown (R-03/B-09) |
 | `element_ids`, `relationship_ids` | apply | which rows to write |
 | `view_ids` | apply | which views to turn into drawing payloads (the answer carries `views`: name, DrawIO `data`, `card_ids`, counts) |
+| `scope_card_ids`, `scope_hops` | export | the selection export (E-V2-01): the start set of card ids and how many relation hops to add (0 = only those cards); empty = the whole repository |
+| `lang`, `include_metadata`, `metadata` | export | `xml:lang` / `dc:language` and the optional `<metadata>` block (`subject`, `description`, `publisher`, `coverage`, `relation`, `rights`) |
 
 The export answers with `{"filename", "xml", "report"}`; the report is the same
 counts the page shows (elements, relationships, skipped cards, unmapped types,
@@ -610,7 +622,9 @@ answers 400.
 - `apply` writes immediately and cannot be previewed by the route itself — use
   `preview` first (it returns the identifiers) and pass the chosen rows to
   `apply`. A rollback is the audit batch (Admin → Audit log); a diagram created
-  via the frontend route (V-04, future) is not in it.
+  via the frontend route is not in it — the page removes those through the import
+  log (`GET …/import/runs`, `POST …/import/runs/{run_id}/views`, `DELETE
+  /api/v1/diagrams/{id}`).
 - The routes are tied to the extension's internal API and to the shape of the
   metamodel answers; a new extension version may add fields to the request. The
   import's `relation_choices` already depends on the relation type keys of the
