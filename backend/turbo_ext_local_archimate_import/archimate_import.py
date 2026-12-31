@@ -55,7 +55,12 @@ NS = "http://www.opengroup.org/xsd/archimate/3.0/"
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
 XSI_TYPE = f"{{{XSI}}}type"
 
-# Property identifiers written by the export extension (0.6.0 / 0.7.0).
+# Property keys written by the export extension. Since 0.9.0 a definition
+# carries its key as a bracketed token in the <name> ("Turbo EA card type
+# [tea-card-type]") and has a local numbered identifier (propid-N): another
+# tool (Archi) renumbers those identifiers when it re-exports the file, so the
+# key in the name is what survives a round-trip. A file from 0.6.0–0.8.3 has
+# the key as the identifier itself, which is read first (both work).
 P_CARD_LINK = "prop-turboea-card"
 P_CARD_TYPE = "tea-card-type"
 P_SUBTYPE = "tea-subtype"
@@ -74,6 +79,15 @@ P_REL_LIFECYCLE = "tea-rel-lifecycle-"
 LIFECYCLE_PHASES = ("plan", "phaseIn", "active", "phaseOut", "endOfLife")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 DERIVED_FIELDS = {"hierarchyLevel", "capabilityLevel"}
+
+# The bracketed key token 0.9.0 writes in a propertyDefinition <name>:
+# "Turbo EA card type [tea-card-type]".
+_KEY_TOKEN_RE = re.compile(r"\[\s*([A-Za-z][A-Za-z0-9_.\-]*)\s*\]")
+# A bare key word anywhere in the name ("Turbo EA attr: tea-attr-hostingType");
+# the prefix is matched case-insensitively, the rest is kept as written.
+_KEY_WORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_.\-])((?i:tea|prop-turboea)[A-Za-z0-9_.\-]*)"
+)
 
 
 # --- small helpers ---------------------------------------------------------
@@ -143,7 +157,68 @@ def _has_child(el: ET.Element, local: str) -> bool:
     return any(_local(child.tag) == local for child in el)
 
 
-def _props_of(el: ET.Element) -> dict[str, list[str]]:
+def _key_from_name(name: str) -> str | None:
+    """The property key a definition name carries, if any.
+
+    "Turbo EA card type [tea-card-type]" -> "tea-card-type" (the bracketed
+    token, written since 0.9.0); a name with the key as a bare word
+    ("tea-attr-hostingType", "Turbo EA attr: Hosting Type (tea-attr-hostingType)")
+    is read as well. None when the name names no key (a label only).
+    """
+    text = name or ""
+    match = _KEY_TOKEN_RE.search(text)
+    if match:
+        return match.group(1)
+    match = _KEY_WORD_RE.search(text)
+    if match:
+        return match.group(1)
+    return None
+
+
+def _resolve_prop_key(ref: str, defs: dict[str, str]) -> str:
+    """The property key for a propertyDefinitionRef.
+
+    The identifier first (a file from 0.6.0–0.8.3 carries the key there), then
+    the name of the definition (a file re-exported by another tool: the
+    identifier is renumbered to propid-N and only the name survives). Without
+    either, the ref is returned unchanged — it is not a known key then.
+    """
+    if ref.startswith("tea-") or ref == "prop-turboea-card":
+        return ref
+    key = _key_from_name(defs.get(ref, ""))
+    if key:
+        return key
+    return ref
+
+
+def _definitions_of(root: ET.Element) -> dict[str, str]:
+    """identifier -> <name> of the <propertyDefinitions> in the file."""
+    out: dict[str, str] = {}
+    for child in root:
+        if _local(child.tag) != "propertyDefinitions":
+            continue
+        for pd in child:
+            if _local(pd.tag) != "propertyDefinition":
+                continue
+            identifier = pd.get("identifier") or ""
+            name = ""
+            for sub in pd:
+                if _local(sub.tag) == "name":
+                    name = sub.text or ""
+                    break
+            if identifier:
+                out[identifier] = name
+    return out
+
+
+def _props_of(el: ET.Element, defs: dict[str, str] | None = None) -> dict[str, list[str]]:
+    """The properties of an element or relationship, keyed by property key.
+
+    Since 0.9.0 the ref on a <property> is a local id (propid-N); the key is
+    the bracketed token in the definition's <name>. ``defs`` maps identifier
+    -> name and is what turns the ref into the key. Without it (and for a
+    file whose ref already is the key) the ref is the key.
+    """
     out: dict[str, list[str]] = {}
     for child in el:
         if _local(child.tag) != "properties":
@@ -151,9 +226,39 @@ def _props_of(el: ET.Element) -> dict[str, list[str]]:
         for prop in child:
             if _local(prop.tag) != "property":
                 continue
-            ref = prop.get("propertyDefinitionRef") or ""
+            ref = _resolve_prop_key(prop.get("propertyDefinitionRef") or "", defs or {})
             values = [v.text or "" for v in prop if _local(v.tag) == "value"]
             out.setdefault(ref, []).extend(values)
+    return out
+
+
+def _key_of_definition(identifier: str, name: str) -> tuple[str | None, str | None]:
+    """(property key, how it matched) of a definition.
+
+    ``how`` is "ref" when the identifier is the key (a file from 0.6.0–0.8.3),
+    "name" when the key came from the <name> (0.9.0, or a file re-exported by
+    another tool), None when the definition names no Turbo EA key.
+    """
+    if identifier.startswith("tea-") or identifier == "prop-turboea-card":
+        return identifier, "ref"
+    key = _key_from_name(name)
+    if key:
+        return key, "name"
+    return None, None
+
+
+def _model_properties(root: ET.Element, defs: dict[str, str]) -> list[dict[str, Any]]:
+    """The properties on <model> itself (tea-export-version lives there)."""
+    out: list[dict[str, Any]] = []
+    for child in root:
+        if _local(child.tag) != "properties":
+            continue
+        for prop in child:
+            if _local(prop.tag) != "property":
+                continue
+            ref = _resolve_prop_key(prop.get("propertyDefinitionRef") or "", defs)
+            values = [v.text or "" for v in prop if _local(v.tag) == "value"]
+            out.append({"key": ref, "values": values})
     return out
 
 
@@ -166,9 +271,11 @@ def parse_exchange(xml: str) -> dict[str, Any]:
     if _local(root.tag) != "model":
         raise ValueError("Not an ArchiMate® exchange file: the root element is not <model>")
 
+    defs = _definitions_of(root)
     name = ""
     elements: list[dict[str, Any]] = []
     relationships: list[dict[str, Any]] = []
+    export_version = ""
     for child in root:
         local = _local(child.tag)
         if local == "name" and not name:
@@ -184,7 +291,7 @@ def parse_exchange(xml: str) -> dict[str, Any]:
                         "name": _child_text(el, "name").strip(),
                         "documentation": _child_text(el, "documentation").strip(),
                         "has_documentation": _has_child(el, "documentation"),
-                        "properties": _props_of(el),
+                        "properties": _props_of(el, defs),
                     }
                 )
         elif local == "relationships":
@@ -200,10 +307,33 @@ def parse_exchange(xml: str) -> dict[str, Any]:
                         "name": _child_text(rel, "name").strip(),
                         "documentation": _child_text(rel, "documentation").strip(),
                         "has_documentation": _has_child(rel, "documentation"),
-                        "properties": _props_of(rel),
+                        "properties": _props_of(rel, defs),
                     }
                 )
-    return {"name": name, "elements": elements, "relationships": relationships}
+    for prop in _model_properties(root, defs):
+        if prop.get("key") == "tea-export-version" and prop.get("values"):
+            export_version = str(prop["values"][0])
+            break
+
+    definitions = []
+    for identifier, def_name in defs.items():
+        key, how = _key_of_definition(identifier, def_name)
+        definitions.append(
+            {
+                "identifier": identifier,
+                "name": def_name,
+                "key": key,
+                "matched": how,
+            }
+        )
+
+    return {
+        "name": name,
+        "elements": elements,
+        "relationships": relationships,
+        "export_version": export_version,
+        "definitions": definitions,
+    }
 
 
 # --- metamodel mapping ------------------------------------------------------
@@ -978,6 +1108,59 @@ def build_preview(
         ],
     }
 
+    # Which property definitions the file has and how each one was matched
+    # (R-01/R-04): the page reports "no Turbo EA keys recognised" with the
+    # definitions it saw, and the export version it came from (R-10).
+    definitions = parsed.get("definitions") or []
+    matched_defs = [d for d in definitions if d.get("matched")]
+    unknown_defs = [
+        {"identifier": d.get("identifier") or "", "name": d.get("name") or ""}
+        for d in definitions
+        if not d.get("matched")
+    ]
+    export_version = str(parsed.get("export_version") or "")
+    version_warning = ""
+    if export_version:
+        parts = export_version.split(".")
+        try:
+            nums = tuple(int(p) for p in parts[:3] if p.isdigit())
+        except ValueError:
+            nums = ()
+        if nums and nums[0] == 0 and len(nums) > 1 and nums[1] > 9:
+            version_warning = (
+                "Het bestand is geëxporteerd met ArchiMate® Export "
+                + export_version
+                + ", nieuwer dan deze import (0.9.0); onbekende eigenschappen "
+                "worden mogelijk niet meegenomen."
+            )
+        elif nums and nums[0] > 0:
+            version_warning = (
+                "Het bestand is geëxporteerd met ArchiMate® Export "
+                + export_version
+                + " (1.0 of nieuwer); controleer de preview extra."
+            )
+    notice = ""
+    if definitions and not matched_defs:
+        names = ", ".join(
+            f"{d['identifier']}: {d['name'] or '(naamloos)'}" for d in definitions[:5]
+        )
+        more = "" if len(definitions) <= 5 else f" (+{len(definitions) - 5})"
+        notice = (
+            "Het bestand heeft propertydefinities die niet van Turbo EA zijn ("
+            + names
+            + more
+            + "); waarschijnlijk is het bestand opnieuw geëxporteerd door een ander "
+            "ArchiMate®-hulpmiddel. De velden zijn niet vergeleken. Exporteer opnieuw "
+            "met ArchiMate® Export 0.9.0 of nieuwer, of neem de sleutels over in de "
+            "definitienamen."
+        )
+    elif definitions and unknown_defs:
+        notice = (
+            "Let op: " + str(len(unknown_defs)) + " propertydefinitie(s) niet herkend: "
+            + ", ".join(d["name"] or d["identifier"] for d in unknown_defs[:5])
+            + "."
+        )
+
     return {
         "sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
         "model_name": parsed["name"],
@@ -988,6 +1171,16 @@ def build_preview(
             "relationships": summary(relationships_out),
         },
         "mapping": mapping,
+        "export_version": export_version,
+        "version_warning": version_warning,
+        "definitions": {
+            "total": len(definitions),
+            "matched": len(matched_defs),
+            "by_ref": sum(1 for d in matched_defs if d.get("matched") == "ref"),
+            "by_name": sum(1 for d in matched_defs if d.get("matched") == "name"),
+            "unknown": unknown_defs,
+        },
+        "notice": notice,
     }
 
 

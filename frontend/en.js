@@ -15,6 +15,7 @@ export default {
   "page.selectCreates": "Only new rows",
   "page.selectUpdates": "Only changed rows",
   "page.reset": "Choose another file",
+  "page.exportVersion": "exported with ArchiMate® Export",
   "page.fileLabel": "File",
   "page.model": "Model name",
   "page.summary.elements": "Elements",

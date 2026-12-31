@@ -15,6 +15,7 @@ export default {
   "page.selectCreates": "Alleen nieuw",
   "page.selectUpdates": "Alleen gewijzigd",
   "page.reset": "Ander bestand kiezen",
+  "page.exportVersion": "geëxporteerd met ArchiMate® Export",
   "page.fileLabel": "Bestand",
   "page.model": "Modelnaam",
   "page.summary.elements": "Elementen",

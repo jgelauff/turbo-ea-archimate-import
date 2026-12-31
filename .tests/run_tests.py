@@ -171,6 +171,127 @@ def test_roundtrip_exports():
         check(f"{name}: relaties alles skip", s["relationships"]["update"] == 0, str(s["relationships"]))
 
 
+def _archi_roundtrip(xml: str) -> str:
+    """Simulate what Archi does to a file on import + re-export (E-01/R-01).
+
+    Archi reads the definition *name*, renumbers every propertyDefinition
+    identifier to propid-N on export and writes back the name it read. The
+    <documentation> of the definitions is dropped.
+    """
+    import xml.etree.ElementTree as ET
+
+    ns = "http://www.opengroup.org/xsd/archimate/3.0/"
+    ET.register_namespace("", ns)
+    ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
+    root = ET.fromstring(xml)
+    q = "{%s}" % ns
+
+    renumber: dict[str, str] = {}
+    defs = root.find(q + "propertyDefinitions")
+    if defs is not None:
+        for i, pd in enumerate(list(defs), start=1):
+            old_id = pd.get("identifier")
+            new_id = f"propid-{i}"
+            renumber[old_id] = new_id
+            pd.set("identifier", new_id)
+            for doc in pd.findall(q + "documentation"):
+                pd.remove(doc)
+    for prop in root.iter(q + "property"):
+        ref = prop.get("propertyDefinitionRef")
+        if ref in renumber:
+            prop.set("propertyDefinitionRef", renumber[ref])
+    return ET.tostring(root, encoding="unicode")
+
+
+def _export_with_props(tmp: Path, **kw) -> str:
+    """Build a 0.9.0 export with the export extension, from truth.json."""
+    if "turbo_ext_local_archimate_export" not in sys.modules:
+        exp_sdk = sys.modules["app.services.extensions.sdk"]
+        for n in ("ExtensionContext", "ExtensionJob", "ExtensionMigration"):
+            setattr(exp_sdk, n, object)
+        sys.path.insert(0, str(ROOT / "local-archimate-export/backend"))
+        import importlib
+
+        importlib.import_module("turbo_ext_local_archimate_export.archimate_export")
+    mod = sys.modules["turbo_ext_local_archimate_export.archimate_export"]
+    xml, report = mod.build_model(
+        name="Turbo EA repository",
+        cards=TRUTH["cards"],
+        relations=TRUTH["relations"],
+        card_types={str(t["key"]): t for t in TRUTH["card_types"]},
+        relation_types={str(t["key"]): t for t in TRUTH["relation_types"]},
+        export_properties=True,
+        base_url="https://ea.example",
+    )
+    return xml
+
+
+def test_v090_keys():
+    print("0.9.0: property-sleutel in de definitienaam overleeft een Archi-round-trip (E-01/R-01)")
+    import xml.etree.ElementTree as ET
+
+    xml = _export_with_props(HERE)
+    root = ET.fromstring(xml)
+    ns = "{http://www.opengroup.org/xsd/archimate/3.0/}"
+    defs = root.find(ns + "propertyDefinitions")
+    pds = list(defs)
+    check("definities hebben propid-N als identifier",
+          all(pd.get("identifier", "").startswith("propid-") for pd in pds))
+    check("sleutel staat als token in de naam",
+          all("[" in (pd.findtext(ns + "name") or "") for pd in pds))
+    card_type_pd = [pd for pd in pds if "tea-card-type" in (pd.findtext(ns + "name") or "")]
+    check("tea-card-type zit in een naam", len(card_type_pd) == 1)
+    check("label in documentation",
+          bool(card_type_pd and card_type_pd[0].findtext(ns + "documentation")))
+
+    # unchanged export: preview must see everything as skip
+    p = preview(xml)
+    check("0.9.0-export: elementen alles skip",
+          p["summary"]["elements"]["skip"] == len(p["elements"]) and p["summary"]["elements"]["update"] == 0,
+          str(p["summary"]["elements"]))
+    check("0.9.0-export: relaties alles skip", p["summary"]["relationships"]["update"] == 0,
+          str(p["summary"]["relationships"]))
+
+    # through Archi: identifiers renumbered, names kept
+    after = _archi_roundtrip(xml)
+    p2 = preview(after)
+    check("na Archi: elementen alles skip",
+          p2["summary"]["elements"]["skip"] == len(p2["elements"]) and p2["summary"]["elements"]["update"] == 0,
+          str(p2["summary"]["elements"]))
+    check("na Archi: relaties alles skip", p2["summary"]["relationships"]["update"] == 0,
+          str(p2["summary"]["relationships"]))
+    check("na Archi: card type nog herkend",
+          all(r["properties_export"] for r in p2["elements"]))
+    check("na Archi: summary gelijk aan export",
+          p2["summary"]["elements"] == p["summary"]["elements"])
+
+    # an edited value in the Archi file must be seen as changed
+    from xml.etree import ElementTree as _ET
+
+    edited_root = _ET.fromstring(after)
+    q = "{http://www.opengroup.org/xsd/archimate/3.0/}"
+    hit = False
+    for el in edited_root.iter(q + "element"):
+        for prop in el.iter(q + "property"):
+            for val in prop.findall(q + "value"):
+                if val.text == "ACTIVE":
+                    val.text = "ARCHIVED"
+                    hit = True
+                    break
+            if hit:
+                break
+        if hit:
+            break
+    if hit:
+        edited = _ET.tostring(edited_root, encoding="unicode")
+        p3 = preview(edited)
+        changed = [r for r in p3["elements"] if r["action"] == "update"]
+        check("na Archi: gewijzigde waarde wordt gezien", len(changed) >= 1,
+              str(p3["summary"]["elements"]))
+    else:
+        check("na Archi: gewijzigde waarde wordt gezien", False, "geen status-waarde in de testdata")
+
+
 def test_absent_meaning():
     print("afwezigheid in een gewone vs properties-export (B-01/B-02)")
     card = {"id": "00000000-0000-4000-8000-0000000000a1", "type": "Application", "subtype": None,
@@ -733,6 +854,7 @@ def main() -> int:
     test_mapping_choice()
     test_value_stream_file()
     test_roundtrip_exports()
+    test_v090_keys()
     test_absent_meaning()
     test_status_tags_stakeholders()
     test_relation_choice()

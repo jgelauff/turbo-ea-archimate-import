@@ -497,7 +497,9 @@ function ArchimateImportPage() {
         ),
       h(mui.Box, { sx: { flex: 1 } }),
       preview &&
-        h(mui.Typography, { variant: "body2", color: "text.secondary" }, fileText.length + " bytes · " + (preview.model_name || ""))
+        h(mui.Typography, { variant: "body2", color: "text.secondary" },
+          fileText.length + " bytes · " + (preview.model_name || "") +
+            (preview.export_version ? " · " + t("page.exportVersion") + " " + preview.export_version : ""))
     ),
 
     !ready &&
@@ -508,6 +510,11 @@ function ArchimateImportPage() {
       ),
 
     error && h(mui.Alert, { severity: "error", sx: { mb: 2 } }, error),
+
+    preview && preview.notice &&
+      h(mui.Alert, { severity: "warning", sx: { mb: 2 } }, preview.notice),
+    preview && preview.version_warning &&
+      h(mui.Alert, { severity: "info", sx: { mb: 2 } }, preview.version_warning),
 
     report &&
       h(

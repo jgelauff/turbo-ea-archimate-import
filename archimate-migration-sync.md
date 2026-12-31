@@ -1,6 +1,6 @@
 # ArchiMate® exports, round-trips and imports
 
-**Applies to:** ArchiMate® Export 0.8.3 and ArchiMate® Import 0.2.2 on a Turbo EA instance.
+**Applies to:** ArchiMate® Export 0.9.0 and ArchiMate® Import 0.9.0 on a Turbo EA instance.
 **Metamodel:** Turbo EA's default (standard) metamodel: 13 card types, 46 relation
 types. Appendices A–D describe that default; a customised instance may differ —
 the import always uses the metamodel of the instance you import into (see § 6).
@@ -76,13 +76,16 @@ element types), views and hierarchy links.
 - **Hierarchy** — `hier-<parent-uuid>-<child-uuid>` with `xsi:type="Aggregation"`
   (or `Composition`), only with the hierarchy option.
 - **Views** — only with the diagrams option.
-- **`<propertyDefinitions>`** — one definition per property used, with
-  `identifier` = the `tea-*` key and `type` (`string`, `number`, `boolean`,
-  `currency`, `date`).
+- **`<propertyDefinitions>`** — one definition per property used. Since 0.9.0 the
+  definition carries its **key** as a bracketed token in `<name>`
+  (`Turbo EA card type [tea-card-type]`), the readable label in `<documentation>`,
+  and a local numbered `identifier` (`propid-1`, `propid-2`, …) — the same form
+  Archi itself writes. A `<property propertyDefinitionRef="propid-3">` is tied to
+  its definition that way. (Before 0.9.0 the key itself was the `identifier`.)
 
 ### Properties of an element (only with *Export card fields as properties*)
 
-| Property (`propertyDefinitionRef`) | Content | Domain |
+| Property (key in the definition name) | Content | Domain |
 |---|---|---|
 | `prop-turboea-card` | Link to the card: `<base>/cards/<uuid>` (always present, also without the option) | URL |
 | `tea-card-type` | Card type key | Card type from the metamodel, e.g. `Application` |
@@ -104,7 +107,7 @@ see E-08.
 
 ### Properties of a relationship
 
-| Property | Content | Domain |
+| Property (key in the definition name) | Content | Domain |
 |---|---|---|
 | `tea-relation-type` | Relation type key, e.g. `relAppToBizCtx` | relation type from the metamodel |
 | `tea-rel-attr-<field key>` | Own field of the relation type | see appendix C |
@@ -167,10 +170,19 @@ it.
 | `tea-rel-attr-<key>`, `tea-rel-lifecycle-<phase>` | Fields and lifecycle of the relation |
 
 **Not used by the import:** `tea-relation-type` (the relation type follows from
-`xsi:type` and the card types — the limitation is R-03), `tea-export-version`
-(R-10), `<views>` (views and diagrams are ignored, see the V-items in the import
-backlog), and the
-`type` of the `propertyDefinitions`.
+`xsi:type` and the card types — the limitation is R-03), `<views>` (views and
+diagrams are ignored, see the V-items in the import backlog), and the
+`type` of the `propertyDefinitions`. `tea-export-version` *is* read since 0.9.0:
+the page shows the export version and warns when the file comes from a newer
+export than the import understands (R-10).
+
+**Property keys are resolved since 0.9.0 (R-01).** A `<property>` is matched to
+its key via the `propertyDefinitionRef` → definition `identifier` → `<name>`:
+the identifier itself when it is a `tea-…` key (a file from 0.6.0–0.8.3), and
+otherwise the bracketed key token in the definition's name
+(`Turbo EA card type [tea-card-type]` → `tea-card-type`) — that is the form a
+re-export by another tool leaves intact. A file with definitions but no
+recognised key shows a notice on the page naming those definitions (R-04).
 
 ### Absent does not always mean "empty"
 
@@ -189,27 +201,28 @@ leave one empty value (`<property propertyDefinitionRef="tea-tag"><value></value
 ### Note on a round-trip through Archi
 
 Archi rewrites all property definitions on export to its own identifiers
-(`propid-1`, `propid-2`, …) and puts the original name in `<name>` of the
-definition. The import looks at `propertyDefinitionRef` and expects exactly
-`tea-card-type`, `tea-attr-…` and so on there. A file that **Archi re-exported**
-therefore no longer has those identifiers:
+(`propid-1`, `propid-2`, …) and writes back the `<name>` of the definition it
+read. That is why, since 0.9.0 (export E-01, import R-01), the **key lives in the
+`<name>`** of the definition as a bracketed token — `Turbo EA card type
+[tea-card-type]` — and the `identifier` is a local `propid-N`. A file that Archi
+re-exports therefore still carries the keys, and the import resolves them from
+the definition name:
 
 - the element ids (`id-<uuid>`, `rel-<uuid>`) and names are kept — existing cards
-  are still found and shown as "unchanged" or "changed" on name/description;
-- the `tea-*` properties are **not** recognised: changes in card fields, status,
-  alias, tags, stakeholders, lifecycle and parent are lost that way, and the file
-  is treated as an ordinary (non-properties) file.
+  are found as "unchanged" or "changed";
+- the `tea-*` properties are recognised by the key token in the definition name,
+  so field, status, alias, tag, stakeholder, lifecycle, parent and (once R-03)
+  relation-type changes survive the trip;
+- a **file from 0.6.0–0.8.3 that Archi re-exported** has only the readable label
+  in `<name>` (no token) — its properties are not recognised. The page names the
+  definitions it saw and asks to export again with 0.9.0 (R-04).
 
-Known gap, with a plan: **R-01** (resolve properties by the definition name),
-**R-02** (keep properties Turbo EA does not know), **R-03** (relation type from
-`tea-relation-type`), **R-04** (tell the user why nothing was recognised),
-**R-06** (report the keys of what was kept), and on the export side **E-01**
-(write the key in `<name>` of the definition) and **E-02** (unique definition
-names).
-
-To round-trip fields today, edit the XML file directly (or use a tool that leaves
-`propertyDefinitionRef` alone) and keep the `propertyDefinitionRef` values equal
-to the keys above.
+Still open for the round-trip: **R-02** (keep properties Turbo EA does not
+know), **R-03** (relation type from `tea-relation-type`), **R-06** (report the
+keys of what was kept), and on the export side **E-05** (unknown relation
+attributes), **E-06** (model metadata), **E-07** (model name), **E-09**
+(`xml:lang`). E-02 is covered by E-01: every definition name now carries its
+unique key token.
 
 ---
 
@@ -277,8 +290,9 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
 
 In a **properties export** you can change the following in an external tool or in
 the XML text. Leave the identifier (`id-<uuid>`, `rel-<uuid>`) and the
-`propertyDefinitionRef` keys alone: another tool may renumber the identifiers
-(see § 3, R-01/E-01).
+`propertyDefinitionRef` values alone: renumbering the definitions is fine (the
+import resolves the key from the definition name, see § 3), but a `<property>`
+must keep pointing at its own definition.
 
 ### 5.1 Element level (standard ArchiMate® fields)
 
@@ -350,8 +364,10 @@ effect) only shows in the result per row after apply.
   becomes a conflict or a different relation type. One relation in the test file
   (Influence, Application → Outcome, relation type `outToApplication` with inverse
   storage) became a conflict on the round-trip.
-- **Archi rewrites `propertyDefinitionRef`** to `propid-N`; after that `tea-*`
-  properties are no longer recognised (see § 3, R-01, E-01).
+- **Archi rewrites `propertyDefinitionRef`** to `propid-N`; the key is then read
+  from the `<name>` of the definition (since 0.9.0, see § 3, R-01/E-01). A file
+  from 0.6.0–0.8.3 that Archi re-exported has only the label in `<name>` and is
+  not recognised; the page says so (R-04).
 - **Not cleared**: card fields you remove, and clearing all tags or all
   stakeholders.
 - **Select values** are not validated; write the option key exactly (R-08).
@@ -382,17 +398,33 @@ effect) only shows in the result per row after apply.
   <name>Open Inwoner Portaal</name>
   <documentation>Portaal voor inwoners.</documentation>
   <properties>
-    <property propertyDefinitionRef="prop-turboea-card"><value>https://ea.example/cards/3f2a9c1e-5b7d-4e0a-9a1c-2b6d8e4f0a11</value></property>
-    <property propertyDefinitionRef="tea-card-type"><value>Application</value></property>
-    <property propertyDefinitionRef="tea-subtype"><value>businessApplication</value></property>
-    <property propertyDefinitionRef="tea-status"><value>ACTIVE</value></property>
-    <property propertyDefinitionRef="tea-attr-hostingType"><value>cloudSaaS</value></property>
-    <property propertyDefinitionRef="tea-attr-hasAiFeatures"><value>false</value></property>
-    <property propertyDefinitionRef="tea-attr-businessCriticality"><value>businessCritical</value></property>
-    <property propertyDefinitionRef="tea-tag"><value>Kern</value><value>Legacy</value></property>
-    <property propertyDefinitionRef="tea-stakeholder"><value>alice@example.org=owner</value></property>
+    <property propertyDefinitionRef="propid-2"><value>https://ea.example/cards/3f2a9c1e-5b7d-4e0a-9a1c-2b6d8e4f0a11</value></property>
+    <property propertyDefinitionRef="propid-3"><value>Application</value></property>
+    <property propertyDefinitionRef="propid-4"><value>businessApplication</value></property>
+    <property propertyDefinitionRef="propid-5"><value>ACTIVE</value></property>
+    <property propertyDefinitionRef="propid-6"><value>cloudSaaS</value></property>
+    <property propertyDefinitionRef="propid-7"><value>false</value></property>
+    <property propertyDefinitionRef="propid-8"><value>businessCritical</value></property>
+    <property propertyDefinitionRef="propid-9"><value>Kern</value><value>Legacy</value></property>
+    <property propertyDefinitionRef="propid-10"><value>alice@example.org=owner</value></property>
   </properties>
 </element>
+```
+
+and the matching definitions (the keys are the bracketed tokens in `<name>`):
+
+```xml
+<propertyDefinitions>
+  <propertyDefinition identifier="propid-2" type="string">
+    <name>Turbo EA card [prop-turboea-card]</name>
+    <documentation>Turbo EA card</documentation>
+  </propertyDefinition>
+  <propertyDefinition identifier="propid-3" type="string">
+    <name>Turbo EA card type [tea-card-type]</name>
+    <documentation>Turbo EA card type</documentation>
+  </propertyDefinition>
+  ...
+</propertyDefinitions>
 ```
 
 ---
