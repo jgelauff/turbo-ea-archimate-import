@@ -118,9 +118,10 @@ extension).
 
 ### Model name, model metadata and language (0.9.0, E-06/E-07/E-09)
 
-- **Model name** — a field of its own on the export page (saved as a setting,
-  `GET/POST …/export/settings`). It becomes `<name>` of the model and the
-  download name (`<slug>-<yyyy-mm-dd>.xml`). Empty → *Turbo EA repository*.
+- **Model name** — the first field of the export page, a block of its own above
+  the options; saved with the other settings (`GET/POST …/export/settings`). It
+  becomes `<name>` of the model and the download name
+  (`<slug>-<yyyy-mm-dd>.xml`). Empty → *Turbo EA repository*.
 - **Model metadata** — the checkbox *Include model metadata* writes a
   `<metadata>` block under `<model>` (`<schema>`, `<schemaversion>1.1</schemaversion>`
   and the metadata elements in the `http://purl.org/dc/elements/1.1/` namespace).
@@ -131,6 +132,12 @@ extension).
   `relation`, `rights`. Empty values are left out.
 - **`xml:lang`** — the language of the instance/user (the UI language) goes on
   every `<name>`, `<documentation>` and `<value>`, and as `<dc:language>`.
+- **Saved settings (0.9.1)** — *Save settings* stores the model name, the
+  metadata values **and every checkbox** (archived, diagrams as views, only
+  ArchiMate notation, loose ArchiMate shapes, card fields as properties,
+  hierarchy, metadata) plus the selection export's diagram and hop count. They
+  come back as defaults when the page opens; the export always sends what is on
+  screen, so a saved setting never changes an export behind your back.
 - **Selection export (0.9.0, E-V2-01)** — the checkbox *Export a selection (a
   diagram instead of everything)* exports only the cards of the chosen diagram,
   optionally plus the cards reachable via a relation up to *Extra hops via
@@ -341,7 +348,7 @@ to the cards and relations.
   the last runs (when, who, model, counts) and the **diagrams created by that
   run**, with a button to delete them again. The cards and relations of the
   import are rolled back in **Admin → Audit log** (the extension's batch), not
-  from this log.
+  from this log; the log has a link to *Admin → Settings → Audit log* for that.
 
 ---
 

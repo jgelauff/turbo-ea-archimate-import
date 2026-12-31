@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "创建 / 更改 / 跳过",
   "page.runs.diagrams": "本次运行的图表",
   "page.runs.deleteDiagrams": "删除图表",
+  "page.runs.auditLogHint": "导入的卡片和关系可在审计日志（扩展的批次）中回滚。",
+  "page.runs.auditLogLink": "打开审计日志",
 };

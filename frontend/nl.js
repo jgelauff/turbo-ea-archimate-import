@@ -97,4 +97,6 @@ export default {
   "page.runs.counts": "Aangemaakt / gewijzigd / overgeslagen",
   "page.runs.diagrams": "Diagrammen van deze run",
   "page.runs.deleteDiagrams": "Diagrammen verwijderen",
+  "page.runs.auditLogHint": "De kaarten en relaties van een import draai je terug in het Auditlog (de batch van de extensie).",
+  "page.runs.auditLogLink": "Open het Auditlog",
 };

@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Erstellt / geändert / übersprungen",
   "page.runs.diagrams": "Diagramme aus diesem Lauf",
   "page.runs.deleteDiagrams": "Diagramme löschen",
+  "page.runs.auditLogHint": "Die Karten und Beziehungen eines Imports werden im Auditprotokoll (die Charge der Erweiterung) zurückgerollt.",
+  "page.runs.auditLogLink": "Auditprotokoll öffnen",
 };

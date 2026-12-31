@@ -1,6 +1,6 @@
 import { BUNDLES, appLocale, bundleLang, translate } from "./i18n.js";
 
-const { React, mui, api, useTranslation } = window.TurboEA.sdk;
+const { React, mui, api, useTranslation, useNavigate } = window.TurboEA.sdk;
 const h = React.createElement;
 
 const KEY = "local-jgelauff--archimate-import";
@@ -323,6 +323,7 @@ function ArchimateImportPage() {
   const lang = bundleLang((i18n && i18n.language) || appLocale());
   const bundle = BUNDLES[lang] || BUNDLES.en;
   const t = (key) => translate(bundle, key);
+  const navigate = useNavigate();
 
   const [file, setFile] = React.useState(null);
   const [fileText, setFileText] = React.useState("");
@@ -704,6 +705,24 @@ function ArchimateImportPage() {
         mui.Box,
         { sx: { mt: 3 } },
         h(mui.Typography, { variant: "subtitle2", sx: { mb: 1 } }, t("page.runs.title")),
+        // 0.9.0: the cards and relations of an import are not rolled back here
+        // but in the Audit log; the log points there.
+        h(
+          mui.Typography,
+          { variant: "body2", color: "text.secondary", sx: { mb: 1 } },
+          t("page.runs.auditLogHint") + " ",
+          h(
+            "a",
+            {
+              href: "/admin/settings?tab=audit-log",
+              onClick: (e) => {
+                e.preventDefault();
+                navigate("/admin/settings?tab=audit-log");
+              },
+            },
+            t("page.runs.auditLogLink")
+          )
+        ),
         h(
           mui.Table,
           { size: "small" },

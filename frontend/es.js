@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Creadas / cambiadas / omitidas",
   "page.runs.diagrams": "Diagramas de esta ejecución",
   "page.runs.deleteDiagrams": "Eliminar diagramas",
+  "page.runs.auditLogHint": "Las fichas y relaciones de una importación se revierten en el Registro de auditoría (el lote de la extensión).",
+  "page.runs.auditLogLink": "Abrir el Registro de auditoría",
 };

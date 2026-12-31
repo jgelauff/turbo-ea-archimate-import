@@ -3,6 +3,11 @@
 All notable changes to this extension are documented here, newest first, in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.9.1] - 2026-12-31
+
+### Changed
+- **Import log points to the Audit log** for the cards and relations of an import (the extension's batch), with a link that opens Admin → Settings → Audit log. The log table itself lists only the diagrams a run created, which are deleted from here.
+
 ## [0.9.0] - 2026-12-31
 
 Version numbers now follow the ArchiMate® Export extension: this is the first

@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "أُنشئت / عُدِّلت / تُخطّيت",
   "page.runs.diagrams": "مخططات هذه العملية",
   "page.runs.deleteDiagrams": "حذف المخططات",
+  "page.runs.auditLogHint": "يمكن التراجع عن بطاقات الاستيراد وعلاقاته في سجل التدقيق (دفعة الإضافة).",
+  "page.runs.auditLogLink": "افتح سجل التدقيق",
 };

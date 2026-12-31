@@ -97,4 +97,6 @@ export default {
   "page.runs.counts": "Created / changed / skipped",
   "page.runs.diagrams": "Diagrams from this run",
   "page.runs.deleteDiagrams": "Delete diagrams",
+  "page.runs.auditLogHint": "The cards and relations of an import are rolled back in the Audit log (the extension's batch).",
+  "page.runs.auditLogLink": "Open the Audit log",
 };

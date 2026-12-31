@@ -22,7 +22,7 @@ bridge (grant `core.cards.write`), lands in one audited batch
 
    Restart the backend so the setting is read (`docker compose up -d backend`).
 2. In Turbo EA open **Admin → Extensions → Installed** and install
-   `dist/local-jgelauff--archimate-import-0.9.0.teax` (**Install from file…**).
+   `dist/local-jgelauff--archimate-import-0.9.1.teax` (**Install from file…**).
 3. Give the permission `ext.local-jgelauff--archimate-import.import` to the roles
    that may import (Admin → Users & Roles). The Admin role has it already.
 4. Reload the page. **ArchiMate® Import** is in the Admin menu.
@@ -80,7 +80,8 @@ Filter chips narrow the list to one action; **Only new**, **Only changed**,
 The page also shows the extension's own **import log**: the last runs (when, who,
 model, counts) and the diagrams a run created, with a button to delete those
 diagrams again. The cards and relations of an import are rolled back in
-**Admin → Audit log** (the extension's batch), not from this log.
+**Admin → Audit log** (the extension's batch), not from this log; the log has a
+link that opens the audit log.
 
 ## What round-trips
 

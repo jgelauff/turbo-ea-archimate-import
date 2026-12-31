@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Create / modificate / saltate",
   "page.runs.diagrams": "Diagrammi di questa esecuzione",
   "page.runs.deleteDiagrams": "Elimina diagrammi",
+  "page.runs.auditLogHint": "Le schede e le relazioni di un'importazione si annullano nel Registro di audit (il lotto dell'estensione).",
+  "page.runs.auditLogLink": "Apri il Registro di audit",
 };

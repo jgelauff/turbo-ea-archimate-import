@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Créés / modifiés / ignorés",
   "page.runs.diagrams": "Diagrammes de ce passage",
   "page.runs.deleteDiagrams": "Supprimer les diagrammes",
+  "page.runs.auditLogHint": "Les fiches et relations d'un import se rétablissent dans le Journal d'audit (le lot de l'extension).",
+  "page.runs.auditLogLink": "Ouvrir le Journal d'audit",
 };

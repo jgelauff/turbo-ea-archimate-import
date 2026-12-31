@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Oprettede / ændrede / oversprungne",
   "page.runs.diagrams": "Diagrammer fra denne kørsel",
   "page.runs.deleteDiagrams": "Slet diagrammer",
+  "page.runs.auditLogHint": "Kortene og relationerne fra en import rulles tilbage i revisionsloggen (extentionens batch).",
+  "page.runs.auditLogLink": "Åbn revisionsloggen",
 };

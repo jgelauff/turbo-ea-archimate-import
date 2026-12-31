@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Skapade / ändrade / hoppade över",
   "page.runs.diagrams": "Diagram från denna körning",
   "page.runs.deleteDiagrams": "Ta bort diagram",
+  "page.runs.auditLogHint": "Korten och relationerna från en import rullas tillbaka i Auditloggen (extentionens batch).",
+  "page.runs.auditLogLink": "Öppna auditloggen",
 };

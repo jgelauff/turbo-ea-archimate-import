@@ -92,4 +92,6 @@ export default {
   "page.runs.counts": "Создано / изменено / пропущено",
   "page.runs.diagrams": "Диаграммы этого запуска",
   "page.runs.deleteDiagrams": "Удалить диаграммы",
+  "page.runs.auditLogHint": "Карточки и связи импорта откатываются в журнале аудита (пакет расширения).",
+  "page.runs.auditLogLink": "Открыть журнал аудита",
 };
