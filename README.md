@@ -22,7 +22,7 @@ bridge (grant `core.cards.write`), lands in one audited batch
 
    Restart the backend so the setting is read (`docker compose up -d backend`).
 2. In Turbo EA open **Admin → Extensions → Installed** and install
-   `dist/local-jgelauff--archimate-import-0.1.0.teax` (**Install from file…**).
+   `dist/local-jgelauff--archimate-import-0.9.0.teax` (**Install from file…**).
 3. Give the permission `ext.local-jgelauff--archimate-import.import` to the roles
    that may import (Admin → Users & Roles). The Admin role has it already.
 4. Reload the page. **ArchiMate® Import** is in the Admin menu.
@@ -42,7 +42,7 @@ ArchiMate® Export extension.
    from the metamodel (`/metamodel/types`, `/metamodel/relation-types`), sends it
    with the file and shows the preview.
 
-The preview has three tabs:
+The preview has these tabs:
 
 - **Elements** — every `<element>` in the file with its ArchiMate® type, the
   Turbo EA card type and subtype it maps to, and an action:
@@ -61,14 +61,26 @@ The preview has three tabs:
   a conflict.
 - **Metamodel check** — the ArchiMate® element and relationship types used in
   the file, how often, and whether the metamodel has a mapping for each.
+- **Views** (0.9.0, only when the file carries `<views>`) — per view the name,
+  the nodes (cards found / boxes), the connections (relations / loose lines) and
+  a note. A checked view becomes a Turbo EA diagram when you apply: the cards
+  and relations on it are linked to the diagram. A node that does not resolve to
+  a card becomes a labelled box instead of a dangling link.
 
 Filter chips narrow the list to one action; **Only new**, **Only changed**,
 **Select all** and **Select none** set the checkboxes in one go. Rows that are
 *unchanged* or a *conflict* cannot be selected.
 
 3. **Apply selected** — the selected rows are written: new cards first, then
-   parent links, then relationships. The page shows the result (created, updated,
-   skipped, conflicts, errors per row) and the audit batch label.
+   parent links, then relationships, and finally the checked views as diagrams
+   (through Turbo EA's own diagram endpoint; the user needs `diagrams.manage`).
+   The page shows the result (created, updated, skipped, conflicts, errors per
+   row), the audit batch label and per view whether the diagram was created.
+
+The page also shows the extension's own **import log**: the last runs (when, who,
+model, counts) and the diagrams a run created, with a button to delete those
+diagrams again. The cards and relations of an import are rolled back in
+**Admin → Audit log** (the extension's batch), not from this log.
 
 ## What round-trips
 
@@ -123,7 +135,6 @@ elements and `archimate_relationship` + `archimate_inverse` for relationships.
   is a conflict; create the card type in Admin → Metamodel first, or map it
   there (the existing card type's *ArchiMate element* field).
 - It never deletes: cards or relations that are not in the file are left alone.
-- It does not import views or diagrams (`<views>` in the file is ignored).
 - A relationship with several possible Turbo EA relation types is not guessed:
   pick one in the preview (see above).
 
