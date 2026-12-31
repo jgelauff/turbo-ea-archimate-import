@@ -303,10 +303,35 @@ properties. The import then uses the **ArchiMate® mapping of your metamodel**.
 
 - No deletions: cards and relations not in the file stay.
 - No change to the metamodel.
-- No import of views/diagrams (`<views>` is skipped).
+- No rollback of diagrams from the audit log: a diagram is written through
+  Turbo EA's own `POST /api/v1/diagrams`, not through the extension's audit
+  batch. The import's own log (see below) is what removes them.
 - Select values and stakeholder roles are checked against the metamodel in the
   preview since 0.9.0 (R-08): an unknown option key or role makes the row a
   conflict with the valid values in the note.
+
+### Views (0.9.0, V-01–V-06)
+
+An exchange file that carries `<views><diagrams><view>` (our own export since
+0.5.0, or another tool's file) also recreates the diagrams in Turbo EA, linked
+to the cards and relations.
+
+- **Preview tab *Views*** shows per view the name, the nodes (cards found /
+  boxes), the connections (relations / loose lines) and a note. A node whose
+  `elementRef` does not resolve to a card of the file or the repository
+  becomes a plain labelled box (never a dangling `cardId`).
+- **Apply** builds the DrawIO XML per checked view (cards → `<object cardId
+  cardType>`, relations → `<object relationType>`, containers → plain vertex)
+  and writes it as a Turbo EA diagram with `POST /api/v1/diagrams`; the user
+  needs `diagrams.manage`. One view that fails does not fail the import.
+- Pages from Archi that embed a compressed DrawIO page instead of exchange
+  nodes are decoded (base64 → inflate → URL-decode); a page that cannot be
+  decoded is skipped with a note, not an error. An empty view is not a view.
+- **Import log** (`ext_local_jgelauff__archimate_import_runs`): the page shows
+  the last runs (when, who, model, counts) and the **diagrams created by that
+  run**, with a button to delete them again. The cards and relations of the
+  import are rolled back in **Admin → Audit log** (the extension's batch), not
+  from this log.
 
 ---
 
@@ -468,6 +493,8 @@ CI job.
 | Import preview | `POST /api/v1/ext/local-jgelauff--archimate-import/import/preview` |
 | Import apply | `POST /api/v1/ext/local-jgelauff--archimate-import/import/apply` |
 | Import status | `GET /api/v1/ext/local-jgelauff--archimate-import/import/status` — `{"started", "key"}`: whether the extension backend has started |
+| Import runs | `GET /api/v1/ext/local-jgelauff--archimate-import/import/runs` — the last import runs with the diagrams they created |
+| Import run views | `POST /api/v1/ext/local-jgelauff--archimate-import/import/runs/{run_id}/views` — record `{diagram_id, view_name}` after the page created a diagram |
 | Installed extensions | `GET /api/v1/admin/extensions` — key, version, `status` (`installed`), `enabled`, `capabilities`, `publisher_trusted`, `entitlement`, `last_error` |
 | Extension files | `/api/v1/ext-assets/<key>/<version>/…` (logo and other static assets) |
 
@@ -504,14 +531,16 @@ a script must send the same context:
 | `xml` | preview, apply | the exchange file as text |
 | `relation_choices` | preview, apply | `{relationship identifier: relation type key}`, for the *choose relation type* dropdown (R-03/B-09) |
 | `element_ids`, `relationship_ids` | apply | which rows to write |
+| `view_ids` | apply | which views to turn into drawing payloads (the answer carries `views`: name, DrawIO `data`, `card_ids`, counts) |
 
 The export answers with `{"filename", "xml", "report"}`; the report is the same
 counts the page shows (elements, relationships, skipped cards, unmapped types,
 invalid relationships, property definitions, hierarchy, views). Preview answers
-with `{"sha256", "model_name", "elements", "relationships", "summary", "mapping"}`;
-apply with `{"created", "updated", "skipped", "conflicts", "errors", "batch_label",
-"batch_labels"}` (the audit batch label(s) and, per failed row, identifier, name
-and error).
+with `{"sha256", "model_name", "elements", "relationships", "summary", "mapping",
+"views"}`; apply with `{"created", "updated", "skipped", "conflicts", "errors",
+"batch_label", "batch_labels", "run_id", "views"}` (the audit batch label(s), the
+run id of the import log, the DrawIO payloads for the checked views and, per
+failed row, identifier, name and error).
 
 A request without the metamodel lists is accepted but exports nothing: every card
 type and relation type then counts as unmapped (all 442 cards in

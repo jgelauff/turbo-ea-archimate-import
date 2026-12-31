@@ -255,6 +255,69 @@ function MappingTable({ mapping, t }) {
   );
 }
 
+function ViewsTable({ rows, selected, onToggle, t }) {
+  if (!rows || rows.length === 0) {
+    return h(mui.Typography, { variant: "body2", color: "text.secondary" }, t("page.views.none"));
+  }
+  return h(
+    mui.TableContainer,
+    { sx: { maxHeight: 420, border: 1, borderColor: "divider", borderRadius: 1 } },
+    h(
+      mui.Table,
+      { stickyHeader: true, size: "small" },
+      h(
+        mui.TableHead,
+        null,
+        h(
+          mui.TableRow,
+          null,
+          h(mui.TableCell, { sx: { width: 40 } }),
+          h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.column.view")),
+          h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.views.nodes")),
+          h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.views.connections")),
+          h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.column.note"))
+        )
+      ),
+      h(
+        mui.TableBody,
+        null,
+        rows.map((r) =>
+          h(
+            mui.TableRow,
+            { key: r.identifier, hover: true },
+            h(
+              mui.TableCell,
+              null,
+              h(mui.Checkbox, {
+                size: "small",
+                checked: !!selected[r.identifier],
+                onChange: (e) => onToggle(r.identifier, e.target.checked),
+              })
+            ),
+            h(mui.TableCell, null, r.name),
+            h(
+              mui.TableCell,
+              { sx: { fontSize: 12 } },
+              String(r.cards) + " " + t("page.views.cards") + " · " + String(r.containers) + " " + t("page.views.containers")
+            ),
+            h(
+              mui.TableCell,
+              { sx: { fontSize: 12 } },
+              String(r.connections) + " " + t("page.views.relations") + " · " + String(r.lines) + " " + t("page.views.lines")
+            ),
+            h(
+              mui.TableCell,
+              { sx: { fontSize: 12, color: r.warnings && r.warnings.length ? "warning.main" : r.note ? "error.main" : "inherit" } },
+              [r.note, ...(r.warnings || [])].filter(Boolean).join(" · ")
+            )
+          )
+        )
+      )
+    )
+  );
+}
+
+
 function ArchimateImportPage() {
   const { i18n } = useTranslation();
   const lang = bundleLang((i18n && i18n.language) || appLocale());
@@ -272,6 +335,33 @@ function ArchimateImportPage() {
   const [filterRel, setFilterRel] = React.useState("all");
   const [selEl, setSelEl] = React.useState({});
   const [selRel, setSelRel] = React.useState({});
+  const [selViews, setSelViews] = React.useState({});
+  const [viewResults, setViewResults] = React.useState(null);
+  const [runs, setRuns] = React.useState([]);
+
+  const refreshRuns = React.useCallback(() => {
+    api
+      .get("/ext/" + KEY + "/import/runs")
+      .then((res) => setRuns((res && res.runs) || []))
+      .catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    refreshRuns();
+  }, [refreshRuns]);
+
+  // V-06: remove the diagrams a run created (only when still unchanged in name)
+  const deleteRunDiagrams = async (run) => {
+    const views = run.views || [];
+    for (const v of views) {
+      try {
+        await api.delete("/diagrams/" + v.diagram_id);
+      } catch (e) {
+        /* one failure does not stop the loop; the list refreshes below */
+      }
+    }
+    refreshRuns();
+  };
   const [choices, setChoices] = React.useState({});
   const [cardTypeChoices, setCardTypeChoices] = React.useState({});
   const [meta, setMeta] = React.useState({ cardTypes: [], relationTypes: [] });
@@ -341,6 +431,10 @@ function ArchimateImportPage() {
       for (const r of res.relationships) if (r.action === "create" || r.action === "update") rel[r.identifier] = true;
       setSelEl(el);
       setSelRel(rel);
+      const vw = {};
+      for (const v of res.views || []) if (v.action === "create" || v.action === "update") vw[v.identifier] = true;
+      setSelViews(vw);
+      setViewResults(null);
     } catch (e) {
       setError(t("error.preview") + ": " + (e && e.message ? e.message : String(e)));
     } finally {
@@ -410,6 +504,7 @@ function ArchimateImportPage() {
         api.get("/metamodel/types"),
         api.get("/metamodel/relation-types"),
       ]);
+      const viewIds = Object.keys(selViews).filter((k) => selViews[k]);
       const res = await api.post("/ext/" + KEY + "/import/apply", {
         xml: fileText,
         card_types: cardTypes,
@@ -418,9 +513,44 @@ function ArchimateImportPage() {
         card_type_choices: cardTypeChoices,
         element_ids: Object.keys(selEl).filter((k) => selEl[k]),
         relationship_ids: Object.keys(selRel).filter((k) => selRel[k]),
+        view_ids: viewIds,
       });
+      // V-04: the views come back as DrawIO payloads; each is written through
+      // the core diagrams endpoint with the signed-in user's own session.
+      // One failed view never fails the whole import.
+      const results = [];
+      for (const v of res.views || []) {
+        try {
+          const created = await api.post("/diagrams", {
+            name: v.name,
+            data: v.data,
+            card_ids: v.card_ids,
+          });
+          results.push({ name: v.name, ok: true, diagram_id: created && created.id });
+        } catch (e) {
+          results.push({
+            name: v.name,
+            ok: false,
+            error: e && e.message ? e.message : String(e),
+          });
+        }
+      }
+      setViewResults(results.length ? results : null);
+      // V-06: record the created diagrams with the run so they can be removed later
+      if (res.run_id && results.length) {
+        try {
+          await api.post("/ext/" + KEY + "/import/runs/" + res.run_id + "/views", {
+            views: results
+              .filter((r) => r.ok && r.diagram_id)
+              .map((r) => ({ diagram_id: r.diagram_id, view_name: r.name })),
+          });
+        } catch (e) {
+          /* the log is best effort */
+        }
+      }
       setReport(res);
       setPreview(null);
+      refreshRuns();
     } catch (e) {
       setError(t("error.apply") + ": " + (e && e.message ? e.message : String(e)));
     } finally {
@@ -569,6 +699,58 @@ function ArchimateImportPage() {
       ),
 
     error && h(mui.Alert, { severity: "error", sx: { mb: 2 } }, error),
+    runs && runs.length > 0 &&
+      h(
+        mui.Box,
+        { sx: { mt: 3 } },
+        h(mui.Typography, { variant: "subtitle2", sx: { mb: 1 } }, t("page.runs.title")),
+        h(
+          mui.Table,
+          { size: "small" },
+          h(
+            mui.TableHead,
+            null,
+            h(
+              mui.TableRow,
+              null,
+              h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.runs.when")),
+              h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.runs.who")),
+              h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.runs.model")),
+              h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.runs.counts")),
+              h(mui.TableCell, { sx: { fontWeight: 600 } }, t("page.runs.diagrams"))
+            )
+          ),
+          h(
+            mui.TableBody,
+            null,
+            runs.map((r) =>
+              h(
+                mui.TableRow,
+                { key: r.run_id },
+                h(mui.TableCell, { sx: { fontSize: 12 } }, String(r.created_at || "").replace("T", " ").slice(0, 16)),
+                h(mui.TableCell, { sx: { fontSize: 12 } }, r.user_email || "—"),
+                h(mui.TableCell, { sx: { fontSize: 12 } }, r.model_name || "—"),
+                h(
+                  mui.TableCell,
+                  { sx: { fontSize: 12 } },
+                  "+" + r.created + " / ~" + r.updated + " / =" + r.skipped
+                ),
+                h(
+                  mui.TableCell,
+                  { sx: { fontSize: 12 } },
+                  (r.views || []).length > 0
+                    ? h(
+                        mui.Button,
+                        { size: "small", color: "error", onClick: () => deleteRunDiagrams(r) },
+                        t("page.runs.deleteDiagrams") + " (" + (r.views || []).length + ")"
+                      )
+                    : "—"
+                )
+              )
+            )
+          )
+        )
+      ),
 
     preview && preview.notice &&
       h(mui.Alert, { severity: "warning", sx: { mb: 2 } }, preview.notice),
@@ -599,6 +781,19 @@ function ArchimateImportPage() {
                 : [report.batch_label]
               ).join(" · ")) +
               " — " + t("report.rollback")
+          ),
+        viewResults && viewResults.length > 0 &&
+          h(
+            mui.Box,
+            { sx: { mt: 1 } },
+            h(mui.Typography, { variant: "body2", sx: { fontWeight: 600 } }, t("report.views")),
+            viewResults.map((v, i) =>
+              h(
+                mui.Typography,
+                { key: i, variant: "caption", sx: { display: "block", color: v.ok ? "success.main" : "error.main" } },
+                v.name + " — " + (v.ok ? t("report.viewCreated") : t("report.viewFailed") + ": " + (v.error || ""))
+              )
+            )
           ),
         report.errors && report.errors.length > 0 &&
           h(
@@ -665,7 +860,9 @@ function ArchimateImportPage() {
           { value: tab, onChange: (e, v) => setTab(v), sx: { borderBottom: 1, borderColor: "divider", mb: 2 } },
           h(mui.Tab, { label: t("page.tab.elements").replace("%n", preview.elements.length) }),
           h(mui.Tab, { label: t("page.tab.relationships").replace("%n", preview.relationships.length) }),
-          h(mui.Tab, { label: t("page.tab.mapping") })
+          h(mui.Tab, { label: t("page.tab.mapping") }),
+          (preview.views || []).length > 0 &&
+            h(mui.Tab, { label: t("page.tab.views").replace("%n", preview.views.length) })
         ),
         tab === 0 &&
           h(
@@ -697,7 +894,23 @@ function ArchimateImportPage() {
               t,
             })
           ),
-        tab === 2 && h(MappingTable, { mapping: preview.mapping, t })
+        tab === 2 && h(MappingTable, { mapping: preview.mapping, t }),
+        tab === 3 &&
+          h(
+            mui.Box,
+            null,
+            h(
+              mui.Typography,
+              { variant: "body2", color: "text.secondary", sx: { mb: 1 } },
+              t("page.views.help")
+            ),
+            h(ViewsTable, {
+              rows: preview.views || [],
+              selected: selViews,
+              onToggle: toggle(setSelViews),
+              t,
+            })
+          )
       )
   );
 }

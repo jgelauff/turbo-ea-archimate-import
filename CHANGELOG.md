@@ -22,7 +22,13 @@ release under the aligned 0.9.x scheme (the previous release was 0.2.2).
   option key or role makes the row a conflict with the valid values (R-08).
 - **Choose the card type in the preview (R-09)** for element types the metamodel maps
   to several candidates (BusinessActor, Grouping).
-- Links to the manual and the README on the page (R-12).
+- Links to the manual on the page (R-12).
+- **Views are imported as diagrams (V-01–V-06).** `<views>` is parsed (including
+  Archi's compressed DrawIO pages), the preview has a *Views* tab, apply builds the
+  DrawIO XML per checked view (cards, relations, containers) and the page writes it
+  with `POST /api/v1/diagrams` (needs `diagrams.manage`). An own import log
+  (`ext_local_jgelauff__archimate_import_runs`) records each run and the diagrams it
+  created, with a button to delete them again.
 
 ### Changed
 - Version aligned with the export extension (0.2.2 → 0.9.0).

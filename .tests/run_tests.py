@@ -963,6 +963,87 @@ def test_relation_type_property():
     check("geen conflict meer", row["action"] != "conflict", row["action"])
 
 
+
+VIEW_XML = """<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m">
+<name>t</name>
+<elements>
+  <element identifier="id-11111111-1111-4111-8111-111111111111" xsi:type="ApplicationComponent">
+    <name>App V</name>
+    <properties><property propertyDefinitionRef="tea-card-type"><value>Application</value></property></properties>
+  </element>
+  <element identifier="id-22222222-2222-4222-8222-222222222222" xsi:type="Capability">
+    <name>Cap V</name>
+    <properties><property propertyDefinitionRef="tea-card-type"><value>BusinessCapability</value></property></properties>
+  </element>
+</elements>
+<relationships>
+  <relationship identifier="rel-33333333-3333-4333-8333-333333333333"
+    source="id-11111111-1111-4111-8111-111111111111"
+    target="id-22222222-2222-4222-8222-222222222222" xsi:type="Association">
+    <name>supports</name>
+    <properties><property propertyDefinitionRef="tea-relation-type"><value>relAppToBC</value></property></properties>
+  </relationship>
+</relationships>
+<views><diagrams>
+  <view xsi:type="Diagram" identifier="view-test-1">
+    <name>Testview</name>
+    <node xsi:type="Container" identifier="vn-c1" x="0" y="0" w="400" h="200"><label>Laag</label></node>
+    <node xsi:type="Element" elementRef="id-11111111-1111-4111-8111-111111111111" identifier="vn-a1" x="10" y="20" w="120" h="60" />
+    <node xsi:type="Element" elementRef="id-22222222-2222-4222-8222-222222222222" identifier="vn-a2" x="200" y="20" w="120" h="60" />
+    <node xsi:type="Element" elementRef="id-99999999-9999-4999-8999-999999999999" identifier="vn-missing" x="10" y="120" w="120" h="60" />
+    <connection xsi:type="Relationship" relationshipRef="rel-33333333-3333-4333-8333-333333333333"
+      identifier="vc-1" source="vn-a1" target="vn-a2" />
+    <connection xsi:type="Line" identifier="vc-2" source="vn-a1" target="vn-a2"><label>los</label></connection>
+  </view>
+</diagrams></views>
+</model>"""
+
+
+def test_views_parse_and_preview():
+    print("0.9.0: views parsen en preview (V-01/V-02)")
+    parsed = imp.parse_exchange(VIEW_XML)
+    views = parsed.get("views") or []
+    check("een view geparsed", len(views) == 1, str(len(views)))
+    v = views[0]
+    check("view naam", v["name"] == "Testview", v["name"])
+    check("vier nodes", len(v["nodes"]) == 4, str(len(v["nodes"])))
+    check("twee connections", len(v["connections"]) == 2)
+    check("container heeft label", v["nodes"][0]["label"] == "Laag")
+    check("elementRef bewaard", v["nodes"][1]["elementRef"] == "id-11111111-1111-4111-8111-111111111111", v["nodes"][1]["elementRef"])
+    p = imp.build_preview(xml=VIEW_XML, card_types=CARD_TYPES, relation_types=RELATION_TYPES,
+                          existing_cards={}, existing_relations={})
+    rows = p.get("views") or []
+    check("preview rij", len(rows) == 1)
+    r = rows[0]
+    check("cards gevonden", r["cards"] == 2, str(r["cards"]))
+    check("containers geteld", r["containers"] == 2, str(r["containers"]))
+    check("relaties gevonden", r["connections"] == 1, str(r["connections"]))
+    check("losse lijnen", r["lines"] == 1, str(r["lines"]))
+    check("waarschuwing voor ontbrekende kaart", any("niet in het bestand" in w for w in r["warnings"]), str(r["warnings"]))
+    check("view zonder view-dict", "view" not in r)
+
+
+def test_view_xml_builder():
+    print("0.9.0: DrawIO XML uit een view (V-03)")
+    v = (imp.parse_exchange(VIEW_XML).get("views") or [])[0]
+    cards = {
+        "11111111-1111-4111-8111-111111111111": {"id": "11111111-1111-4111-8111-111111111111", "name": "App V", "type": "Application"},
+        "22222222-2222-4222-8222-222222222222": {"id": "22222222-2222-4222-8222-222222222222", "name": "Cap V", "type": "BusinessCapability"},
+    }
+    rels = {"33333333-3333-4333-8333-333333333333": {"type": "relAppToBC", "description": "supports"}}
+    payload, info = imp.build_view_xml(v, cards, rels, set(cards))
+    x = payload["xml"]
+    check("notation archimate", payload["notation"] == "archimate")
+    check("object cardId voor de twee kaarten", x.count("cardId=") == 2, str(x.count("cardId=")))
+    check("object relationType voor de relatie", x.count("relationType=") == 1, str(x.count("relationType=")))
+    check("twee kaders (container + ontbrekende kaart)", x.count('vertex="1"') == 4, str(x.count('vertex="1"')))
+    check("twee edges", x.count('edge="1"') == 2, str(x.count('edge="1"')))
+    check("root cells 0 en 1", '<mxCell id="0" />' in x and '<mxCell id="1" parent="0" />' in x)
+    check("card_ids rapport", len(info["card_ids"]) == 2, str(info["card_ids"]))
+    check("card type als fallback", "cardType=\"Application\"" in x, x[:200])
+
+
 def main() -> int:
     test_parsing()
     test_mapping_choice()
@@ -973,6 +1054,8 @@ def main() -> int:
     test_card_type_choice()
     test_select_and_role_validation()
     test_relation_type_property()
+    test_views_parse_and_preview()
+    test_view_xml_builder()
     test_absent_meaning()
     test_status_tags_stakeholders()
     test_relation_choice()

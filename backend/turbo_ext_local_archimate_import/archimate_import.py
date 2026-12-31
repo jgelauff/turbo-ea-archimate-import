@@ -24,11 +24,14 @@ Without those properties the metamodel mapping (``archimate_element``,
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import logging
 import re
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
+import zlib
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -302,6 +305,226 @@ def _model_properties(root: ET.Element, defs: dict[str, str]) -> list[dict[str, 
     return out
 
 
+# --- views (V-01, 0.9.0) ---------------------------------------------------
+
+def _float_attr(el: ET.Element, name: str) -> float:
+    try:
+        return float(el.get(name) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _view_node(el: ET.Element) -> dict[str, Any]:
+    """A <node> of a view: geometry, elementRef or label."""
+    kind = (el.get(XSI_TYPE) or "Node").rsplit(":", 1)[-1]
+    label = ""
+    for child in el:
+        if _local(child.tag) == "label" and (child.text or "").strip():
+            label = (child.text or "").strip()
+            break
+    return {
+        "identifier": el.get("identifier") or "",
+        "type": kind,
+        "elementRef": el.get("elementRef") or "",
+        "label": label,
+        "x": _float_attr(el, "x"),
+        "y": _float_attr(el, "y"),
+        "w": _float_attr(el, "w"),
+        "h": _float_attr(el, "h"),
+    }
+
+
+def _view_connection(el: ET.Element) -> dict[str, Any]:
+    """A <connection> of a view: relationshipRef (Relationship) or label (Line)."""
+    kind = (el.get(XSI_TYPE) or "Connection").rsplit(":", 1)[-1]
+    label = ""
+    for child in el:
+        if _local(child.tag) == "label" and (child.text or "").strip():
+            label = (child.text or "").strip()
+            break
+    return {
+        "identifier": el.get("identifier") or "",
+        "type": kind,
+        "relationshipRef": el.get("relationshipRef") or "",
+        "source": el.get("source") or "",
+        "target": el.get("target") or "",
+        "label": label,
+    }
+
+
+def _decode_drawio_page(text: str) -> ET.Element | None:
+    """An mxGraphModel from a base64-deflated DrawIO page, if that is what this is.
+
+    Some tools embed the diagram page compressed in the exchange file: base64,
+    then either raw deflate or a zlib stream, then URL-encoded XML. Anything
+    that does not decode to an <mxGraphModel> gives None (caller skips the view).
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        blob = base64.b64decode(raw, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    xml_text: str | None = None
+    for wbits in (-15, 15):
+        try:
+            xml_text = zlib.decompress(blob, wbits).decode("utf-8", "replace")
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if xml_text is None:
+        return None
+    try:
+        from urllib.parse import unquote
+        xml_text = unquote(xml_text)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        root = _safe_parse(xml_text)
+    except ET.ParseError:
+        return None
+    if _local(root.tag) != "mxGraphModel":
+        found = None
+        for el in root.iter():
+            if _local(el.tag) == "mxGraphModel":
+                found = el
+                break
+        root = found
+    return root
+
+
+def _nodes_from_mxgraphmodel(root: ET.Element) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Turn an mxGraphModel into view nodes/connections (best effort).
+
+    A vertex cell becomes a node: with a cardId attribute on its <object> wrapper
+    it carries elementRef ``id-<cardId>``, otherwise a Container with the label.
+    An edge becomes a connection between the two nodes its source/target cells map to.
+    """
+    nodes: list[dict[str, Any]] = []
+    connections: list[dict[str, Any]] = []
+    cell_to_node: dict[str, str] = {}
+    edges: list[dict[str, Any]] = []
+    graph_root = None
+    for el in root.iter():
+        if _local(el.tag) == "root":
+            graph_root = el
+            break
+    if graph_root is None:
+        return nodes, connections
+    for child in graph_root:
+        tag = _local(child.tag)
+        if tag == "mxCell":
+            cell, obj = child, None
+        elif tag == "object":
+            cell = None
+            for sub in child:
+                if _local(sub.tag) == "mxCell":
+                    cell = sub
+                    break
+            obj = child
+            if cell is None:
+                continue
+        else:
+            continue
+        cid = (obj.get("id") if obj is not None else None) or cell.get("id") or ""
+        if not cid:
+            continue
+        geom = None
+        for sub in cell:
+            if _local(sub.tag) == "mxGeometry":
+                geom = sub
+                break
+        if cell.get("vertex") == "1":
+            x = y = w = h = 0.0
+            if geom is not None and geom.get("relative") != "1":
+                x, y = _float_attr(geom, "x"), _float_attr(geom, "y")
+                w, h = _float_attr(geom, "width"), _float_attr(geom, "height")
+            card_id = obj.get("cardId") if obj is not None else None
+            label = (obj.get("cardName") or obj.get("label") or cell.get("value") or "") if obj is not None else (cell.get("value") or "")
+            node_id = "n-" + cid
+            nodes.append(
+                {
+                    "identifier": node_id,
+                    "type": "Element" if card_id else "Container",
+                    "elementRef": f"id-{card_id}" if card_id else "",
+                    "label": str(label),
+                    "x": x, "y": y, "w": w, "h": h,
+                }
+            )
+            cell_to_node[cid] = node_id
+        elif cell.get("edge") == "1":
+            edges.append(
+                {
+                    "identifier": "e-" + cid,
+                    "type": "Relationship" if (obj is not None and obj.get("relationType")) else "Line",
+                    "relationshipRef": "",
+                    "source": cell.get("source") or "",
+                    "target": cell.get("target") or "",
+                    "label": str((obj.get("label") if obj is not None else None) or cell.get("value") or ""),
+                }
+            )
+    for e in edges:
+        src = cell_to_node.get(e["source"])
+        tgt = cell_to_node.get(e["target"])
+        if not src or not tgt:
+            continue
+        connections.append({**e, "source": src, "target": tgt})
+    return nodes, connections
+
+
+def _parse_views(root: ET.Element) -> list[dict[str, Any]]:
+    """The <views><diagrams><view> blocks of the model (V-01).
+
+    One dict per view: identifier, name, nodes, connections, a ``note`` when a
+    page could not be read and ``empty`` when there is nothing to draw (an empty
+    view is not a view: the export skips empty pages too).
+    """
+    views: list[dict[str, Any]] = []
+    for views_el in root:
+        if _local(views_el.tag) != "views":
+            continue
+        for container in views_el:
+            if _local(container.tag) != "diagrams":
+                continue
+            for view_el in container:
+                if _local(view_el.tag) != "view":
+                    continue
+                node_els = [c for c in view_el if _local(c.tag) == "node"]
+                conn_els = [c for c in view_el if _local(c.tag) == "connection"]
+                nodes = [_view_node(n) for n in node_els]
+                connections = [_view_connection(c) for c in conn_els]
+                note = ""
+                if not nodes:
+                    # a compressed DrawIO page instead of exchange nodes
+                    page_text = ""
+                    for child in view_el:
+                        if _local(child.tag) in ("diagram", "mxGraphModel"):
+                            page_text = (child.text or "") if _local(child.tag) == "diagram" else ""
+                    if page_text.strip():
+                        page = _decode_drawio_page(page_text)
+                        if page is not None:
+                            nodes, connections = _nodes_from_mxgraphmodel(page)
+                        else:
+                            note = "Pagina kon niet worden gelezen (geen leesbare diagramdata)"
+                name = ""
+                for child in view_el:
+                    if _local(child.tag) == "name":
+                        name = (child.text or "").strip()
+                        break
+                views.append(
+                    {
+                        "identifier": view_el.get("identifier") or f"view-{len(views) + 1}",
+                        "name": name or f"View {len(views) + 1}",
+                        "nodes": nodes,
+                        "connections": connections,
+                        "note": note,
+                        "empty": len(nodes) == 0,
+                    }
+                )
+    return views
+
+
 # --- parsing the exchange file --------------------------------------------
 
 
@@ -373,6 +596,7 @@ def parse_exchange(xml: str) -> dict[str, Any]:
         "relationships": relationships,
         "export_version": export_version,
         "definitions": definitions,
+        "views": _parse_views(root),
     }
 
 
@@ -620,6 +844,148 @@ def _same(old: Any, new: Any) -> bool:
 
 
 # --- preview -----------------------------------------------------------------
+
+
+# --- views: DrawIO XML builder (V-03, 0.9.0) -------------------------------
+
+def _xml_escape(value: str) -> str:
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+CARD_NODE_STYLE = (
+    "rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontSize=12;"
+)
+CONTAINER_STYLE = (
+    "rounded=1;arcSize=2;fillColor=#f5f5f5;strokeColor=#999999;dashed=1;"
+    "verticalAlign=top;align=left;fontSize=12;html=1"
+)
+EDGE_STYLE = (
+    "edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#4a4a4a;strokeWidth=1.5;"
+    "fontSize=10;endArrow=block;endFill=0;html=1"
+)
+
+
+def build_view_xml(
+    view: dict[str, Any],
+    cards: dict[str, dict[str, Any]],
+    relationships: dict[str, dict[str, Any]],
+    existing_card_ids: set[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Turn a parsed [view] into the DrawIO [object]/[mxCell] XML Turbo EA stores (V-03).
+
+    Returns (payload, info). ``payload`` is ``{"xml": ..., "notation": ...}``;
+    ``info`` has ``card_ids`` (the cards actually placed), ``node_ids``
+    (view node identifier -> DrawIO cell id), and counts ``nodes``,
+    ``cards``, ``containers``, ``connections``, ``lines``.
+
+    A node whose ``elementRef`` names a card that is neither in the file nor
+    already in the repository becomes a plain container with its label (never
+    a dangling ``cardId``: Turbo EA's diagram reader would show a missing
+    card). A node without ``elementRef`` is a container (a grouping box).
+    A connection whose ``relationshipRef`` names a relation becomes an edge
+    with the relation, otherwise a plain line with its label.
+    """
+    nodes = view.get("nodes") or []
+    connections = view.get("connections") or []
+    card_ids: list[str] = []
+    node_ids: dict[str, str] = {}
+    cells: list[str] = []
+    counts = {"nodes": 0, "cards": 0, "containers": 0, "connections": 0, "lines": 0}
+
+    # The two root cells every DrawIO page has.
+    cells.append('<mxCell id="0" />')
+    cells.append('<mxCell id="1" parent="0" />')
+
+    for idx, n in enumerate(nodes):
+        nid = n.get("identifier") or f"n{idx}"
+        cell_id = "node-" + re.sub(r"[^A-Za-z0-9_-]", "_", nid)
+        node_ids[nid] = cell_id
+        x = float(n.get("x") or 0)
+        y = float(n.get("y") or 0)
+        w = float(n.get("w") or 120)
+        h = float(n.get("h") or 60)
+        ref = str(n.get("elementRef") or "")
+        card_uuid = ""
+        if ref.startswith("id-"):
+            cand = ref[3:]
+            card_uuid = cand if _UUID_RE.fullmatch(cand) else ""
+        if card_uuid and (card_uuid in cards or card_uuid in existing_card_ids):
+            card = cards.get(card_uuid) or {}
+            label = str(card.get("name") or n.get("label") or "")
+            ctype = str(card.get("type") or "")
+            cells.append(
+                f'<object label="{_xml_escape(label)}" cardName="{_xml_escape(label)}" '
+                f'cardId="{_xml_escape(card_uuid)}" cardType="{_xml_escape(ctype)}" id="{cell_id}">'
+                f'<mxCell style="{CARD_NODE_STYLE}" vertex="1" parent="1">'
+                f'<mxGeometry x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" as="geometry" />'
+                f"</mxCell></object>"
+            )
+            if card_uuid not in card_ids:
+                card_ids.append(card_uuid)
+            counts["cards"] += 1
+        else:
+            label = str(n.get("label") or "")
+            cells.append(
+                f'<mxCell id="{cell_id}" value="{_xml_escape(label)}" style="{CONTAINER_STYLE}" '
+                f'vertex="1" parent="1">'
+                f'<mxGeometry x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" as="geometry" />'
+                f"</mxCell>"
+            )
+            counts["containers"] += 1
+        counts["nodes"] += 1
+
+    for idx, c in enumerate(connections):
+        cid = c.get("identifier") or f"c{idx}"
+        cell_id = "conn-" + re.sub(r"[^A-Za-z0-9_-]", "_", cid)
+        src = node_ids.get(str(c.get("source") or ""))
+        tgt = node_ids.get(str(c.get("target") or ""))
+        if not src or not tgt:
+            continue  # a connection to a node that is not in the view
+        rel_ref = str(c.get("relationshipRef") or "")
+        rel_uuid = rel_ref[4:] if rel_ref.startswith("rel-") else ""
+        rel = relationships.get(rel_uuid) if rel_uuid else None
+        if rel is not None:
+            rtype = str(rel.get("type") or "")
+            label = str(rel.get("description") or c.get("label") or rel.get("label") or "")
+            cells.append(
+                f'<object label="{_xml_escape(label)}" relationType="{_xml_escape(rtype)}" '
+                f'id="{cell_id}">'
+                f'<mxCell style="{EDGE_STYLE}" edge="1" parent="1" source="{src}" target="{tgt}">'
+                f'<mxGeometry relative="1" as="geometry" />'
+                f"</mxCell></object>"
+            )
+            counts["connections"] += 1
+        else:
+            label = str(c.get("label") or "")
+            cells.append(
+                f'<mxCell id="{cell_id}" value="{_xml_escape(label)}" style="{EDGE_STYLE}" '
+                f'edge="1" parent="1" source="{src}" target="{tgt}">'
+                f'<mxGeometry relative="1" as="geometry" />'
+                f"</mxCell>"
+            )
+            counts["lines"] += 1
+
+    xml = (
+        '<mxfile host="Turbo EA"><diagram id="view" name="Page-1">'
+        '<mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" '
+        'connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" '
+        'math="0" shadow="0"><root>'
+        + "".join(cells)
+        + "</root></mxGraphModel></diagram></mxfile>"
+    )
+    info = {
+        "card_ids": card_ids,
+        "node_ids": node_ids,
+        "counts": counts,
+    }
+    payload = {"xml": xml, "notation": "archimate"}
+    return payload, info
 
 
 def build_preview(
@@ -1406,6 +1772,74 @@ def build_preview(
                 entry["example"] = row.get("name") or row["identifier"]
     extra_keys = sorted(extra_by_type.values(), key=lambda e: (e["card_type"], e["key"]))
 
+    # V-02: the views of the file as preview rows.
+    # elementRef (id-<uuid>) -> the element row of the file -> its card id
+    # (existing or "new" from the preview). A node that resolves to nothing
+    # becomes a container; the row says so in its warnings.
+    el_by_card_id: dict[str, dict[str, Any]] = {}
+    for row in elements_out:
+        if row.get("card_id"):
+            el_by_card_id[str(row["card_id"]).lower()] = row
+    views_out: list[dict[str, Any]] = []
+    for v in parsed.get("views") or []:
+        if v.get("empty"):
+            continue  # an empty view is not a view
+        node_refs: list[str] = []
+        cards_found = 0
+        unmatched = 0
+        containers = 0
+        for n in v.get("nodes") or []:
+            ref = str(n.get("elementRef") or "")
+            node_refs.append(ref)
+            if not ref:
+                containers += 1
+                continue
+            uuid_part = ref[3:] if ref.startswith("id-") else ""
+            row = el_by_card_id.get(uuid_part.lower()) if uuid_part else None
+            if row is None:
+                # elementRef may be an element identifier of the file (another tool)
+                row = next((e for e in elements_out if e["identifier"] == ref), None)
+                if row is None:
+                    unmatched += 1
+                    containers += 1
+                    continue
+            cards_found += 1
+        rel_found = 0
+        lines = 0
+        rel_by_id: dict[str, dict[str, Any]] = {}
+        for r in relationships_out:
+            rid = str(r.get("identifier") or "")
+            rel_by_id[rid] = r
+            if rid.startswith("rel-"):
+                rel_by_id[rid[4:].lower()] = r
+        for c in v.get("connections") or []:
+            ref = str(c.get("relationshipRef") or "")
+            if ref and (ref in rel_by_id or (ref.startswith("rel-") and ref[4:].lower() in rel_by_id) or ref.lower() in rel_by_id):
+                rel_found += 1
+            else:
+                lines += 1
+        warnings: list[str] = []
+        if unmatched:
+            warnings.append(
+                f"{unmatched} node(s) verwijzen naar een element dat niet in het bestand of de repository staat; "
+                "die worden een lege kaderbox (label) zonder kaart"
+            )
+        action = "create"
+        views_out.append(
+            {
+                "identifier": v.get("identifier") or "",
+                "name": v.get("name") or "",
+                "action": action,
+                "nodes": len(v.get("nodes") or []),
+                "cards": cards_found,
+                "containers": containers,
+                "connections": rel_found,
+                "lines": lines,
+                "warnings": warnings,
+                "note": v.get("note") or "",
+            }
+        )
+
     return {
         "sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
         "model_name": parsed["name"],
@@ -1419,6 +1853,7 @@ def build_preview(
         "export_version": export_version,
         "version_warning": version_warning,
         "extra_keys": extra_keys,
+        "views": views_out,
         "definitions": {
             "total": len(definitions),
             "matched": len(matched_defs),
@@ -1506,6 +1941,142 @@ async def _check_sibling_conflicts(ctx: ExtensionContext, preview: dict[str, Any
     _recount(preview)
 
 
+# --- import log (V-06, 0.9.0) ---------------------------------------------
+#
+# An own table (name per convention ext_<key>_* with hyphens as underscores)
+# recording per apply: the run id, when, who, the file name and hash, the
+# counts, which cards were created/updated and which views became diagrams.
+# The table is not part of the audit batch: the cards still roll back through
+# Admin → Audit log, the diagrams through the delete action on the log.
+
+RUN_TABLE = "ext_local_jgelauff__archimate_import_runs"
+
+
+async def _migration_create_runs(conn: Any) -> None:
+    from sqlalchemy import text
+
+    await conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS " + RUN_TABLE + " ("
+            " run_id uuid PRIMARY KEY,"
+            " created_at timestamptz NOT NULL DEFAULT now(),"
+            " user_id uuid NULL,"
+            " user_email text NULL,"
+            " model_name text NULL,"
+            " filename text NULL,"
+            " sha256 text NULL,"
+            " created int NOT NULL DEFAULT 0,"
+            " updated int NOT NULL DEFAULT 0,"
+            " skipped int NOT NULL DEFAULT 0,"
+            " conflicts int NOT NULL DEFAULT 0,"
+            " card_ids jsonb NOT NULL DEFAULT '[]'::jsonb,"
+            " views jsonb NOT NULL DEFAULT '[]'::jsonb"
+            ")"
+        )
+    )
+
+
+def _run_session(ctx: ExtensionContext) -> Any:
+    """A session maker for the extension's own tables, via ctx.session_factory."""
+    factory = getattr(ctx, "session_factory", None)
+    if factory is None:
+        return None
+    return factory
+
+
+async def _record_run(ctx: ExtensionContext, run: dict[str, Any]) -> None:
+    from sqlalchemy import text
+
+    session_maker = _run_session(ctx)
+    if session_maker is None:
+        return
+    try:
+        async with session_maker() as db:
+            await db.execute(
+                text(
+                    "INSERT INTO " + RUN_TABLE + " (run_id, user_id, user_email, model_name,"
+                    " filename, sha256, created, updated, skipped, conflicts, card_ids, views)"
+                    " VALUES (:run_id, :user_id, :user_email, :model_name, :filename, :sha256,"
+                    " :created, :updated, :skipped, :conflicts, CAST(:card_ids AS jsonb),"
+                    " CAST(:views AS jsonb))"
+                ),
+                run,
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001 - the log is best effort, never fails an apply
+        logger.exception("ArchiMate import: could not record the run in the log")
+
+
+@router.get("/import/runs")
+async def import_runs(
+    dependencies=[Depends(require_permission(IMPORT_PERM))],
+) -> dict[str, Any]:
+    """The last import runs with the diagrams they created (V-06)."""
+    from sqlalchemy import text
+
+    ctx = _state.get("ctx")
+    if ctx is None:
+        raise HTTPException(status_code=503, detail="The extension has not started yet")
+    session_maker = _run_session(ctx)
+    if session_maker is None:
+        return {"runs": []}
+    try:
+        async with session_maker() as db:
+            rows = (
+                await db.execute(
+                    text(
+                        "SELECT run_id::text AS run_id, created_at, user_email, model_name,"
+                        " filename, sha256, created, updated, skipped, conflicts,"
+                        " card_ids, views FROM " + RUN_TABLE + " ORDER BY created_at DESC LIMIT 25"
+                    )
+                )
+            ).mappings().all()
+    except Exception:  # noqa: BLE001 - table not migrated yet or no access
+        return {"runs": []}
+    runs: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        item["created_at"] = item["created_at"].isoformat() if item.get("created_at") else ""
+        runs.append(item)
+    return {"runs": runs}
+
+
+class RunViewsBody(BaseModel):
+    # the diagrams the frontend created for this run (POST /api/v1/diagrams)
+    views: list[dict[str, str]] = []
+
+
+@router.post("/import/runs/{run_id}/views")
+async def import_run_add_views(
+    run_id: str,
+    body: RunViewsBody,
+    dependencies=[Depends(require_permission(IMPORT_PERM))],
+) -> dict[str, Any]:
+    """Record the diagrams created for a run: {diagram_id, view_name, updated_at}."""
+    from sqlalchemy import text
+
+    ctx = _state.get("ctx")
+    if ctx is None:
+        raise HTTPException(status_code=503, detail="The extension has not started yet")
+    if not _UUID_RE.fullmatch(run_id):
+        raise HTTPException(status_code=400, detail="Ongeldig run-id")
+    session_maker = _run_session(ctx)
+    if session_maker is None:
+        return {"ok": False}
+    try:
+        async with session_maker() as db:
+            await db.execute(
+                text(
+                    "UPDATE " + RUN_TABLE + " SET views = CAST(:views AS jsonb) WHERE run_id = :run_id"
+                ),
+                {"run_id": run_id, "views": json.dumps(body.views or [])},
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"Log bijwerken mislukt: {exc}") from exc
+    return {"ok": True}
+
+
 # --- routes -----------------------------------------------------------------
 
 
@@ -1520,6 +2091,8 @@ class ImportRequest(BaseModel):
 class ApplyRequest(ImportRequest):
     element_ids: list[str] = []
     relationship_ids: list[str] = []
+    # V-04: the views the user ticked in the Views tab (view identifiers).
+    view_ids: list[str] = []
 
 
 async def _existing_state(
@@ -1717,6 +2290,12 @@ async def import_apply(
         await _check_sibling_conflicts(ctx, preview)
     except ET.ParseError as exc:
         raise HTTPException(status_code=400, detail=f"XML niet leesbaar: {exc}") from exc
+
+    parsed_name = ""
+    try:
+        parsed_name = str(preview.get("model_name") or "")
+    except Exception:  # noqa: BLE001
+        parsed_name = ""
 
     selected_elements = set(body.element_ids)
     selected_relations = set(body.relationship_ids)
@@ -1987,6 +2566,98 @@ async def import_apply(
 
     report["batch_label"] = label
     report["batch_labels"] = list(batch_state["labels"])
+
+    # V-04: the views the user selected, as DrawIO payloads for POST /api/v1/diagrams.
+    # The card ids are resolved the same way the preview did: a node's
+    # elementRef points at an element of the file, whose card id is either the
+    # existing card or the one created in this apply (created_ids).
+    selected_views = set(getattr(body, "view_ids", None) or [])
+    view_payloads: list[dict[str, Any]] = []
+    if selected_views:
+        el_by_identifier = {r["identifier"]: r for r in preview["elements"]}
+        cards_now = {cid: c for cid, c in existing_cards.items()}
+        for row in preview["elements"]:
+            cid = created_ids.get(row["identifier"]) or row.get("card_id")
+            if cid:
+                cards_now.setdefault(str(cid), {"id": str(cid), "name": row.get("name") or "", "type": row.get("card_type") or ""})
+        try:
+            parsed_views = parse_exchange(body.xml).get("views") or []
+        except (ET.ParseError, ValueError):
+            parsed_views = []
+        by_view_id = {v["identifier"]: v for v in parsed_views}
+        for vrow in preview.get("views") or []:
+            vid = vrow.get("identifier") or ""
+            if vid not in selected_views:
+                continue
+            v = by_view_id.get(vid)
+            if not v:
+                continue
+            # map elementRef -> the card id after the import
+            resolved_nodes: list[dict[str, Any]] = []
+            for n in v.get("nodes") or []:
+                nn = dict(n)
+                ref = str(n.get("elementRef") or "")
+                target = None
+                if ref.startswith("id-"):
+                    target = ref[3:]
+                if target:
+                    row = el_by_identifier.get(ref) or (
+                        el_by_identifier.get("id-" + target) if target else None
+                    )
+                    if row is not None:
+                        new_cid = created_ids.get(row["identifier"]) or row.get("card_id")
+                        if new_cid:
+                            nn["elementRef"] = "id-" + str(new_cid)
+                resolved_nodes.append(nn)
+            v2 = {**v, "nodes": resolved_nodes}
+            relationships_after = dict(existing_relations)
+            for r in preview.get("relationships") or []:
+                rid = str(r.get("identifier") or "")
+                relationships_after.setdefault(rid, {"type": r.get("relation_type") or "", "description": r.get("name") or ""})
+            payload, info = build_view_xml(v2, cards_now, relationships_after, set(cards_now.keys()))
+            view_payloads.append(
+                {
+                    "view_identifier": vid,
+                    "name": v.get("name") or vid,
+                    "data": payload,
+                    "card_ids": info["card_ids"],
+                    "counts": info["counts"],
+                }
+            )
+    report["views"] = view_payloads
+
+    # V-06: record this run in the extension's own log table (best effort).
+    try:
+        import uuid as _uuid
+
+        run_id = str(_uuid.uuid4())
+        created_cards = [str(v) for v in created_ids.values()]
+        user_email = ""
+        try:
+            user_email = str(getattr(user, "email", "") or "")
+        except Exception:  # noqa: BLE001
+            user_email = ""
+        await _record_run(
+            ctx,
+            {
+                "run_id": run_id,
+                "user_id": str(getattr(user, "id", "")) if getattr(user, "id", None) else None,
+                "user_email": user_email,
+                "model_name": str(parsed_name or ""),
+                "filename": "",
+                "sha256": hashlib.sha256(body.xml.encode("utf-8")).hexdigest(),
+                "created": int(report.get("created") or 0),
+                "updated": int(report.get("updated") or 0),
+                "skipped": int(report.get("skipped") or 0),
+                "conflicts": int(report.get("conflicts") or 0),
+                "card_ids": json.dumps(created_cards),
+                "views": json.dumps([]),
+            },
+        )
+        report["run_id"] = run_id
+    except Exception:  # noqa: BLE001
+        logger.exception("ArchiMate import: run log failed")
+
     return report
 
 
@@ -2012,7 +2683,13 @@ class ArchimateImportExtension:
         return {IMPORT_PERM: "Import an ArchiMate® exchange file into Turbo EA"}
 
     def get_migrations(self) -> list[ExtensionMigration]:
-        return []
+        return [
+            ExtensionMigration(
+                version=1,
+                name="create import run log",
+                upgrade=_migration_create_runs,
+            )
+        ]
 
     def get_jobs(self) -> list[ExtensionJob]:
         return []
